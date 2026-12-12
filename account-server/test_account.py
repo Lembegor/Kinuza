@@ -229,6 +229,37 @@ class Flow(AioHTTPTestCase):
         await self.client.post("/presence", json={"state": "offline"}, headers=first)
         self.assertEqual((await (await self.client.get("/online")).json())["online"], before + 1)
 
+    async def test_invisible_users_leak_nothing_new(self):
+        anna, anna_account = await self.sign_in("8300000001", "Ghost Anna")
+        boris, boris_account = await self.sign_in("8300000002", "Ghost Boris")
+        await self.client.post("/friends/request", json={"code": boris_account["code"]}, headers=anna)
+        await self.client.post("/friends/accept", json={"id": anna_account["id"]}, headers=boris)
+        first = {"v": 1, "watching": [{"key": "tv:1", "name": "Старое"}], "recent": []}
+        await self.client.put("/me/card", data=json.dumps(first), headers=boris)
+        before = (await (await self.client.get("/friends/card", params={"id": str(boris_account["id"])}, headers=anna)).json())["friend"]["lastSeen"]
+        self.app["state"].store.db.execute("update users set last_seen = last_seen - 5000 where id = ?", (boris_account["id"],))
+        await self.client.patch("/me", json={"invisible": True}, headers=boris)
+        second = {"v": 1, "watching": [{"key": "tv:2", "name": "Новое"}], "recent": []}
+        self.assertEqual((await self.client.put("/me/card", data=json.dumps(second), headers=boris)).status, 200)
+        await self.client.post("/presence", json={}, headers=boris)
+        card = await (await self.client.get("/friends/card", params={"id": str(boris_account["id"])}, headers=anna)).json()
+        self.assertEqual(card["card"]["watching"][0]["name"], "Старое")
+        self.assertIsNone(card["friend"]["lastSeen"])
+        await self.client.post("/presence", json={"state": "offline"}, headers=boris)
+        await self.client.patch("/me", json={"invisible": False}, headers=boris)
+        card = await (await self.client.get("/friends/card", params={"id": str(boris_account["id"])}, headers=anna)).json()
+        self.assertEqual(card["friend"]["lastSeen"], before - 5000)
+
+    async def test_odd_input_is_refused_not_crashed(self):
+        me, _ = await self.sign_in("8400000001", "Odd Input")
+        self.assertEqual((await self.client.patch("/me", json={"name": 5}, headers=me)).status, 200)
+        self.assertEqual((await self.client.get("/friends/card", params={"id": "9" * 30}, headers=me)).status, 404)
+        self.assertLess((await self.client.post("/friends/request", json={"id": 10**30}, headers=me)).status, 500)
+        self.assertLess((await self.client.post("/friends/accept", data="{\"id\": Infinity}", headers={**me, "Content-Type": "application/json"})).status, 500)
+        self.assertLess((await self.client.post("/presence", data="{\"watching\": {\"id\": Infinity, \"type\": \"tv\", \"title\": \"x\"}}", headers={**me, "Content-Type": "application/json"})).status, 500)
+        deep = "[" * 50000
+        self.assertEqual((await self.client.put("/me/card", data=deep, headers=me)).status, 400)
+
     async def test_stats_page_needs_the_key(self):
         auth, _ = await self.sign_in("9000000001", "Stats")
         await self.client.post("/presence", json={}, headers=auth)

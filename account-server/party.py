@@ -19,6 +19,8 @@ CODE_LENGTH = 6
 SEAT_HOLD_SECONDS = 120
 EMPTY_CLOSE_SECONDS = 600
 HELLO_SECONDS = 10
+SEND_SECONDS = 5
+NUMBER_MAX = 10**15
 CHAT_KEEP = 50
 CHAT_LIMIT = 500
 START_DELAY = 0.8
@@ -50,7 +52,11 @@ def short(value, limit: int) -> str:
 
 
 def number(value, low: float, high: float):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int) and abs(value) > NUMBER_MAX:
+        return None
+    if not math.isfinite(value):
         return None
     return value if low <= value <= high else None
 
@@ -315,6 +321,8 @@ class Party:
         self.waiters: dict[int, asyncio.Event] = {}
         self.sweeper: asyncio.Task | None = None
         self.jobs: set = set()
+        self.stuck: set = set()
+        self.transports: dict = {}
 
     def start(self) -> None:
         if self.sweeper is None:
@@ -369,10 +377,26 @@ class Party:
         except (ConnectionError, RuntimeError):
             pass
 
+    async def deliver(self, ws: web.WebSocketResponse, text: str) -> None:
+        try:
+            await asyncio.wait_for(ws.send_str(text), SEND_SECONDS)
+        except asyncio.TimeoutError:
+            self.stuck.add(ws)
+            transport = self.transports.get(ws)
+            if transport is not None:
+                transport.abort()
+            log.info("party: dropped a socket that stopped reading")
+        except (ConnectionError, RuntimeError):
+            pass
+
     async def broadcast(self, room: Room, message: dict, skip: int | None = None) -> None:
         text = json.dumps(message, ensure_ascii=False)
-        targets = [member.ws for member in room.members.values() if member.ws is not None and not member.ws.closed and member.id != skip]
-        await asyncio.gather(*(ws.send_str(text) for ws in targets), return_exceptions=True)
+        targets = [
+            member.ws
+            for member in room.members.values()
+            if member.ws is not None and not member.ws.closed and member.id != skip and member.ws not in self.stuck
+        ]
+        await asyncio.gather(*(self.deliver(ws, text) for ws in targets), return_exceptions=True)
 
     async def push_state(self, room: Room) -> None:
         await self.broadcast(room, {"t": "state", "state": room.state(), "media": room.media})
@@ -394,7 +418,8 @@ class Party:
             self.where.pop(user_id, None)
         room.drop_waiting(user_id)
         if room.host == user_id and room.members:
-            room.host = room.ordered()[0].id
+            ordered = room.ordered()
+            room.host = next((other for other in ordered if other.online), ordered[0]).id
         if not room.members:
             room.empty_since = now()
         await self.system(room, reason, user_id, {"name": member.name})
@@ -506,6 +531,8 @@ class Party:
             return web.json_response({"error": "account_signed_out"}, status=401)
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=WS_MAX)
         await ws.prepare(request)
+        if request.transport is not None:
+            self.transports[ws] = request.transport
         ip = request.headers.get("X-Kinuza-IP", "") or (request.remote or "")
         room: Room | None = None
         member: Member | None = None
@@ -519,9 +546,11 @@ class Party:
             return ws
         try:
             first = json.loads(hello.data)
-        except ValueError:
+        except (ValueError, RecursionError):
             first = {}
-        kind = first.get("t") if isinstance(first, dict) else None
+        if not isinstance(first, dict):
+            first = {}
+        kind = first.get("t")
         if first.get("proto") != PROTO:
             await ws.send_str(json.dumps({"t": "error", "code": "party_old_app"}))
             await ws.close()
@@ -560,20 +589,22 @@ class Party:
         else:
             await ws.close()
             return ws
-        member = await self.enter(room, user, ws, ip)
-        await ws.send_str(json.dumps(room.snapshot(member.id), ensure_ascii=False))
         try:
+            member = await self.enter(room, user, ws, ip)
+            await ws.send_str(json.dumps(room.snapshot(member.id), ensure_ascii=False))
             async for message in ws:
                 if message.type != WSMsgType.TEXT:
                     continue
+                if ws in self.stuck:
+                    break
                 try:
                     data = json.loads(message.data)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(data, dict):
                     continue
                 if data.get("t") == "ping":
-                    await ws.send_str(json.dumps({"t": "pong", "c": data.get("c"), "s": now()}))
+                    await ws.send_str(json.dumps({"t": "pong", "c": number(data.get("c"), -NUMBER_MAX, NUMBER_MAX), "s": now()}))
                     continue
                 if room.members.get(member.id) is not member:
                     break
@@ -582,10 +613,19 @@ class Party:
                     break
                 try:
                     await self.act(room, member, data)
-                except Exception:
-                    log.exception("party: message %s failed", data.get("t"))
+                except Exception as failure:
+                    if self.state.count(("party-error", member.id), 20, 3600):
+                        log.warning("party: message %s failed: %s", short(data.get("t"), 20), type(failure).__name__)
+        except (ConnectionError, RuntimeError):
+            pass
         finally:
-            if room.members.get(member.id) is member and member.ws is ws:
+            if member is None:
+                member = room.members.get(user["id"])
+                if member is not None and member.ws is not ws:
+                    member = None
+            self.stuck.discard(ws)
+            self.transports.pop(ws, None)
+            if member is not None and room.members.get(member.id) is member and member.ws is ws:
                 member.online = False
                 member.ws = None
                 member.left_at = now()

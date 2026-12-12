@@ -1,3 +1,4 @@
+import { isOtherTitle } from "../lib/titleMatch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, ExternalLink, HardDrive, LoaderCircle, LogIn, Monitor, Search, Server, ShieldAlert, Sparkles } from "lucide-react";
 import { animeInfo } from "../lib/anilist";
@@ -94,6 +95,7 @@ function releaseScore(row: ReleaseRow, wanted: Wanted, originalLanguage: string)
 }
 
 interface ReleaseRow {
+  foreign: boolean;
   item: RutrackerItem;
   release: TrackerRelease;
   isVideo: boolean;
@@ -279,6 +281,7 @@ export function TrackerSearch({
   }, [layout, progress, target.title.id]);
   const [wantedRange, setWantedRange] = useState<Coverage | null>(null);
   const [otherWorksShown, setOtherWorksShown] = useState(false);
+  const [foreignShown, setForeignShown] = useState(false);
   useEffect(() => {
     if (!layout || wantedRange) return;
     setSeason(anySeason);
@@ -412,6 +415,7 @@ export function TrackerSearch({
     setNeedsAuth(false);
     setServerProblem(null);
     setOthersShown(false);
+    setForeignShown(false);
     setAlternativesQueued(false);
     const generation = state.generation;
     const query = activeQuery.trim();
@@ -548,6 +552,7 @@ export function TrackerSearch({
         const release = releases.get(item.id) ?? parseTrackerRelease(item.title);
         const pageSize = videoSizes[item.id] ?? null;
         return {
+          foreign: !layout && automatic && isOtherTitle(item, showNames, target.title.type, Number(target.title.year) || null),
           item,
           release,
           isVideo: isVideoRelease(release),
@@ -558,7 +563,7 @@ export function TrackerSearch({
           coverage: layout ? releaseCoverage(item.title, layout, Number(target.title.year) || null) : null,
         };
       }),
-    [items, releases, videoSizes, profiles, isAnime, layout, target.title.year],
+    [items, releases, videoSizes, profiles, isAnime, layout, target.title.year, target.title.type, showNames, automatic],
   );
 
   const passesOtherFilters = (row: ReleaseRow) =>
@@ -573,9 +578,12 @@ export function TrackerSearch({
     return counts;
   }, [rows, prefs.videoOnly, prefs.voices]);
 
+  const foreignCount = useMemo(() => rows.filter((row) => row.foreign && passesOtherFilters(row)).length, [rows, prefs.videoOnly, prefs.voices]);
+  const ownCount = useMemo(() => rows.filter((row) => !row.foreign && passesOtherFilters(row)).length, [rows, prefs.videoOnly, prefs.voices]);
+  const foreignVisible = foreignShown || (ownCount === 0 && !loading);
   const beforeResolution = useMemo(
-    () => rows.filter((row) => passesOtherFilters(row) && (othersShown || seasonGroup(row.match, season) !== "other")),
-    [rows, prefs.videoOnly, prefs.voices, season, othersShown],
+    () => rows.filter((row) => passesOtherFilters(row) && (foreignVisible || !row.foreign) && (othersShown || seasonGroup(row.match, season) !== "other")),
+    [rows, prefs.videoOnly, prefs.voices, season, othersShown, foreignVisible],
   );
   const otherSeasonCount = useMemo(
     () => (season === anySeason ? 0 : rows.filter((row) => passesOtherFilters(row) && seasonGroup(row.match, season) === "other").length),
@@ -590,8 +598,8 @@ export function TrackerSearch({
     [beforeResolution, prefs.resolutions],
   );
   const looseRows = useMemo(
-    () => rows.filter((row) => (!prefs.videoOnly || row.isVideo) && (othersShown || seasonGroup(row.match, season) !== "other")),
-    [rows, prefs.videoOnly, othersShown, season],
+    () => rows.filter((row) => (!prefs.videoOnly || row.isVideo) && (foreignVisible || !row.foreign) && (othersShown || seasonGroup(row.match, season) !== "other")),
+    [rows, prefs.videoOnly, othersShown, season, foreignVisible],
   );
   const filtersLoosened = strictlyVisible.length === 0 && (prefs.voices.length > 0 || prefs.resolutions.length > 0) && looseRows.length > 0;
 
@@ -635,7 +643,9 @@ export function TrackerSearch({
       const parts = [...byGroup("series")].sort((a, b) => (a.coverage?.range?.first ?? 0) - (b.coverage?.range?.first ?? 0));
       return [...ordered, ...parts, ...byGroup("recut"), ...byGroup("extra"), ...byGroup("unknown"), ...(otherWorksShown ? byGroup("other") : [])];
     }
-    return season === anySeason ? visible : groupOrder.flatMap((group) => visible.filter((row) => seasonGroup(row.match, season) === group));
+    const own = visible.filter((row) => !row.foreign);
+    const foreign = visible.filter((row) => row.foreign);
+    return [...(season === anySeason ? own : groupOrder.flatMap((group) => own.filter((row) => seasonGroup(row.match, season) === group))), ...foreign];
   }, [visible, season, layout, wantedRange, prefs.sort, otherWorksShown]);
   const otherWorksCount = useMemo(
     () => (layout ? visible.filter((row) => longGroupOf(row, wantedRange) === "other").length : 0),
@@ -937,10 +947,18 @@ export function TrackerSearch({
               {grouped.map((row, index) => {
                 const group = seasonGroup(row.match, season);
                 const long = layout ? longGroupOf(row, wantedRange) : null;
-                const startsGroup = long
-                  ? index === 0 || longGroupOf(grouped[index - 1], wantedRange) !== long
-                  : season !== anySeason && group !== "season" && (index === 0 || seasonGroup(grouped[index - 1].match, season) !== group);
-                const header = long ? t(`tracker.long.group.${long}`) : group === "season" ? "" : t(`tracker.group.${group}`, { season });
+                const startsGroup = row.foreign
+                  ? index === 0 || !grouped[index - 1].foreign
+                  : long
+                    ? index === 0 || longGroupOf(grouped[index - 1], wantedRange) !== long
+                    : season !== anySeason && group !== "season" && (index === 0 || seasonGroup(grouped[index - 1].match, season) !== group);
+                const header = row.foreign
+                  ? t("tracker.group.foreign")
+                  : long
+                    ? t(`tracker.long.group.${long}`)
+                    : group === "season"
+                      ? ""
+                      : t(`tracker.group.${group}`, { season });
                 return (
                   <div key={row.item.id} className="tracker-list__entry">
                     {startsGroup && <h3 className="tracker-list__group">{header}</h3>}
@@ -948,7 +966,7 @@ export function TrackerSearch({
                       row={row}
                       layout={layout}
                       wanted={wantedRange}
-                      best={prefs.sort === "best" && index === 0 && row.isVideo && (long ? long === "covers" : group === "season")}
+                      best={prefs.sort === "best" && index === 0 && row.isVideo && !row.foreign && (long ? long === "covers" : group === "season")}
                       anime={isAnime}
                       originalLanguage={target.originalLanguage ?? ""}
                       locale={locale}
@@ -964,6 +982,12 @@ export function TrackerSearch({
                 <button type="button" className="tracker-others" onClick={() => setOthersShown(true)}>
                   <ChevronDown size={15} />
                   {tn("tracker.otherSeasons", otherSeasonCount)}
+                </button>
+              )}
+              {foreignCount > 0 && !foreignVisible && (
+                <button type="button" className="tracker-others" onClick={() => setForeignShown(true)}>
+                  <ChevronDown size={15} />
+                  {t("tracker.foreign.show", { count: foreignCount })}
                 </button>
               )}
               {otherWorksCount > 0 && !otherWorksShown && (

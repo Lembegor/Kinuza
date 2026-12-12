@@ -5,6 +5,32 @@ export type ChangelogLine = string | { heading: string };
 export type Changelog = Record<AppLanguage, ChangelogLine[]>;
 
 export const changelog: Record<string, Changelog> = {
+  "0.6.8": {
+    ru: [
+      "В списке раздач больше не смешиваются похожие названия.",
+      "Клик по превью сериала, который уже идёт, возвращает на его страницу.",
+      "На Mac больше не пропадает звук после выбора режима звука и переключения серии.",
+      "Аватар, обложка и настройки истории больше не сбрасываются после входа в аккаунт на новом компьютере.",
+      "Статистика и достижения точнее.",
+      "Много мелких исправлений.",
+    ],
+    en: [
+      "The release list no longer mixes in similar titles.",
+      "Clicking the preview of a series that is already playing takes you back to its page.",
+      "On Mac, sound no longer disappears after choosing a sound mode and switching episodes.",
+      "Avatar, cover and history settings no longer reset after signing in on a new computer.",
+      "Stats and achievements are more accurate.",
+      "Many small fixes.",
+    ],
+    uk: [
+      "У списку роздач більше не змішуються схожі назви.",
+      "Клік по прев'ю серіалу, який уже йде, повертає на його сторінку.",
+      "На Mac більше не зникає звук після вибору режиму звуку та перемикання серії.",
+      "Аватар, обкладинка й налаштування історії більше не скидаються після входу в акаунт на новому комп'ютері.",
+      "Статистика й досягнення точніші.",
+      "Багато дрібних виправлень.",
+    ],
+  },
   "0.6.7": {
     ru: [
       "RuTracker недавно ужесточил доступ к поиску торрентов на сайте. Теперь мой бот автоматически не может искать торренты со своего аккаунта. Пока я не придумаю, что с этим делать, лучше войти в свой аккаунт RuTracker через Kinuza, чтоб иметь доступ ко всем возможным торрентам. Без выполненного входа будут показываться в основном зарубежные трекеры без русских или украинских озвучек.",

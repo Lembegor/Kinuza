@@ -149,6 +149,11 @@ export function buildLedger(input: StatsInput): Ledger {
 
   for (const list of playsByUnit.values()) list.sort((a, b) => a.at - b.at);
 
+  const unmarkedAt = new Map<string, number>();
+  for (const event of events) {
+    if (event.type === "unwatched" && typeof event.unit === "string") unmarkedAt.set(event.unit, Math.max(unmarkedAt.get(event.unit) ?? 0, event.at));
+  }
+
   const nameOf = (key: string, fallback?: { name: string; year: string }) => {
     const entry = tracked[key];
     if (entry?.title) return { name: entry.title, year: entry.year };
@@ -204,6 +209,7 @@ export function buildLedger(input: StatsInput): Ledger {
     }
     if (event.type !== "watched") continue;
     covered.add(unit);
+    if (event.marked === true && (unmarkedAt.get(unit) ?? 0) > event.at) continue;
     if (event.marked !== true) {
       const started = (playsByUnit.get(unit) ?? []).filter((play) => play.at <= event.at && event.at - play.at <= sessionGapMs).at(-1);
       push(key, unit, { at: started?.at ?? event.at, seconds: 0, source: "finish", finish: true, episodes: tv ? 1 : 0, eventIds: [event.id] });

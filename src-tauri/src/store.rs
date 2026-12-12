@@ -207,7 +207,7 @@ const TRANSIENT_OS_ERRORS: &[i32] = &[libc::EMFILE, libc::ENFILE, libc::EAGAIN, 
 #[cfg(windows)]
 const TRANSIENT_OS_ERRORS: &[i32] = &[4, 32, 33];
 
-fn retrying<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn retrying<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut attempt = 1;
     loop {
         match action() {

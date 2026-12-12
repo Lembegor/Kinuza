@@ -8,7 +8,7 @@ import { imageUrl, tmdb, type Details } from "../lib/tmdb";
 import { useAsync } from "../lib/useAsync";
 import { localDay } from "../state/calendar";
 import { isWatched, titleKey, unitKey, useLibrary, type TitleRef } from "../state/library";
-import { usePlayerPlacement } from "../state/playerPlacement";
+import { showPlayer, usePlayerPlacement } from "../state/playerPlacement";
 import { useUi } from "../state/ui";
 import { useHoverWarm } from "../state/warmup";
 import { autoPlay, pickKey, preparePick, requestPick, useAutoPick, type PickCandidate, type PickEntry, type PickTarget } from "../state/autoPick";
@@ -16,10 +16,7 @@ import { sourceNames } from "../lib/trackers";
 
 const specialsSeason = 0;
 
-export function playOnStage(session: Parameters<ReturnType<typeof useUi.getState>["play"]>[0]): void {
-  useUi.getState().play(session);
-  usePlayerPlacement.getState().requestFocus();
-}
+export const playOnStage = showPlayer;
 
 export function useStageSession(title: TitleRef | null) {
   const session = useUi((state) => state.player);

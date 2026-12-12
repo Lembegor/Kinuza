@@ -9,6 +9,7 @@ import { localDay } from "../../state/calendar";
 import { daysSince, hideFromContinue, useIsDownloaded, type ContinueItem } from "../../state/continueItems";
 import { titleKey, useLibrary } from "../../state/library";
 import { useSettings } from "../../state/settings";
+import { showPlayer } from "../../state/playerPlacement";
 import { useUi } from "../../state/ui";
 import { useHoverWarm } from "../../state/warmup";
 
@@ -37,7 +38,6 @@ function episodeLabel(item: ContinueItem): string {
 function ContinueCard({ item, offline }: { item: ContinueItem; offline: boolean }) {
   const { t } = useT();
   const navigate = useNavigate();
-  const play = useUi((state) => state.play);
   const hasSource = useLibrary((state) => (state.sources[item.unitKey]?.length ?? 0) > 0);
   const downloaded = useIsDownloaded(item.unitKey);
   const hideStill = useSettings((state) => state.spoilerStills);
@@ -66,7 +66,7 @@ function ContinueCard({ item, offline }: { item: ContinueItem; offline: boolean 
       openTitle();
       return;
     }
-    play({ title, unitKey: item.unitKey, season: item.season, episode: item.episode, episodeName: item.episodeName });
+    showPlayer({ title, unitKey: item.unitKey, season: item.season, episode: item.episode, episodeName: item.episodeName });
   };
   const context = { title, season: item.season, episode: item.episode, episodeName: item.episodeName };
 

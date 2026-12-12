@@ -239,7 +239,7 @@ export default function App() {
   useEffect(() => {
     const entry = activeProfile(profilesView);
     if (!profileLoaded || !entry || entry.main || profileName || !entry.name) return;
-    useProfile.getState().patch({ name: entry.name });
+    useProfile.getState().suggestName(entry.name);
   }, [profileLoaded, profileName, profilesView]);
   const retention = useProfile((state) => state.retention);
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useUi, type PlayerSession } from "./ui";
 
 export type Placement = "inline" | "docked" | "full";
 
@@ -36,4 +37,11 @@ export const usePlayerPlacement = create<PlacementState>((set, get) => ({
 export function placementFor(state: Pick<PlacementState, "slot" | "slotTitle" | "expanded" | "away">, titleKey: string, onPage: boolean): Placement {
   if (!onPage || state.expanded) return "full";
   return state.slot && state.slotTitle === titleKey && !state.away ? "inline" : "docked";
+}
+
+export function showPlayer(session: PlayerSession): void {
+  const current = useUi.getState().player;
+  const same = current !== null && current.unitKey === session.unitKey && (session.preferredSourceId === undefined || session.preferredSourceId === current.preferredSourceId);
+  if (!same) useUi.getState().play(session);
+  usePlayerPlacement.getState().requestFocus();
 }

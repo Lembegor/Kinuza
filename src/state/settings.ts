@@ -260,6 +260,10 @@ async function readMainSettings(): Promise<Partial<Settings> | null> {
   return parseSettings(document?.text) ?? {};
 }
 
+export function settingsInMainProfile(): boolean {
+  return inMainProfile;
+}
+
 function currentSettings(state: SettingsState): Settings {
   const { loaded: _loaded, load: _load, patch: _patch, ...settings } = state;
   return settings;
@@ -311,7 +315,6 @@ export const useSettings = create<SettingsState>((set, get) => ({
       return;
     }
     if (policyKeys.some((key) => key in change)) applyDownloadPolicy(get());
-    savingBlocked = false;
     persist(currentSettings(get()));
     if (!inMainProfile && machineKeys.some((key) => key in change)) persistMachine(currentSettings(get()));
   },

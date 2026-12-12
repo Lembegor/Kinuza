@@ -60,3 +60,14 @@ export function namedAs(title: string, names: string[]): boolean | null {
     });
   });
 }
+
+const titleYear = /\b(?:19|20)\d{2}\b/g;
+
+export function isOtherTitle(item: { title: string; source?: string }, names: string[], kind: "movie" | "tv", year: number | null): boolean {
+  if (item.source === "eztv" || item.source === "yts") return false;
+  if (namedAs(item.title, names) === false) return true;
+  const years = [...item.title.matchAll(titleYear)].map((found) => Number(found[0]));
+  if (!year || years.length === 0) return false;
+  if (kind === "movie") return !years.some((found) => Math.abs(found - year) <= 1);
+  return Math.max(...years) < year - 1;
+}

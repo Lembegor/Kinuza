@@ -87,15 +87,20 @@ function unitFields(progress: Progress): Record<string, unknown> {
   };
 }
 
+const batchSize = 400;
+
 async function flush(): Promise<void> {
   clearTimeout(flushTimer);
   flushTimer = undefined;
   if (pending.length === 0) return;
-  const batch = pending.splice(0, pending.length);
-  try {
-    await backend.activityAppend(batch);
-  } catch {
-    pending.unshift(...batch);
+  while (pending.length > 0) {
+    const batch = pending.splice(0, batchSize);
+    try {
+      await backend.activityAppend(batch);
+    } catch {
+      pending.unshift(...batch);
+      return;
+    }
   }
 }
 
@@ -146,7 +151,9 @@ export async function editActivity(remove: string[], upsert: ActivityEvent[]): P
   pending.push(...queuedUpserts);
   const stored = upsert.filter((event) => !queuedUpserts.includes(event));
   const storedRemovals = remove.filter((id) => !queued.some((item) => item.id === id));
-  if (storedRemovals.length > 0 || stored.length > 0) await backend.activityEdit(storedRemovals, stored);
+  const replaced = stored.map((event) => event.id);
+  if (storedRemovals.length > 0 || stored.length > 0) await backend.activityEdit([...storedRemovals, ...replaced], stored.slice(0, batchSize));
+  for (let index = batchSize; index < stored.length; index += batchSize) await backend.activityAppend(stored.slice(index, index + batchSize));
   notifyChange();
 }
 
@@ -155,7 +162,7 @@ export async function addActivity(events: ActivityEvent[]): Promise<number> {
   await flushActivity();
   const known = new Set((await readActivity()).map((event) => event.id));
   const fresh = events.filter((event) => typeof event.id === "string" && typeof event.at === "number" && typeof event.type === "string" && !known.has(event.id));
-  for (let index = 0; index < fresh.length; index += 400) await backend.activityAppend(fresh.slice(index, index + 400));
+  for (let index = 0; index < fresh.length; index += batchSize) await backend.activityAppend(fresh.slice(index, index + batchSize));
   if (fresh.length > 0) notifyChange();
   return fresh.length;
 }

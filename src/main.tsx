@@ -20,6 +20,7 @@ import { backend } from "./lib/backend";
 import { mpv } from "./lib/mpv";
 import { guardAppClose } from "./lib/lifecycle";
 import { startWatchedCleanup } from "./state/cleanup";
+import { flushActivity } from "./state/activity";
 import { flushLibrary } from "./state/library";
 import { startDownloadNotifications, startEpisodeNotifications } from "./state/notifications";
 import { useSettings } from "./state/settings";
@@ -52,7 +53,13 @@ startWatchedCleanup();
 startDownloadNotifications();
 startEpisodeNotifications();
 keepTrayInStep();
-void guardAppClose(flushLibrary, () => useSettings.getState().closeToTray);
+void guardAppClose(
+  async () => {
+    await flushActivity();
+    await flushLibrary();
+  },
+  () => useSettings.getState().closeToTray,
+);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

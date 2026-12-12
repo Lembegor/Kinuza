@@ -29,6 +29,8 @@ CARD_LIMIT = 96 * 1024
 CARDS_PER_HOUR = 30
 CARD_READS_PER_HOUR = 600
 FEED_READS_PER_HOUR = 120
+SYNC_READS_PER_HOUR = 240
+ID_MAX = 2**62
 FEED_WATCHING = 6
 FEED_RECENT = 12
 ONLINE_SECONDS = 150
@@ -228,6 +230,8 @@ async def avatar(request: web.Request) -> web.Response:
 @signed_in
 async def get_backup(request: web.Request) -> web.Response:
     state: State = request.app["state"]
+    if not state.count(("sync-read", request["user"]["id"]), SYNC_READS_PER_HOUR, 3600):
+        return error("sync_too_often", 429)
     row = state.store.backup(request["user"]["id"])
     if not row:
         return web.Response(status=204, headers={"X-Revision": "0"})
@@ -270,7 +274,7 @@ def watching_of(value) -> dict | None:
     title = clean_name(str(value.get("title", "")))[:120] if value.get("title") else ""
     try:
         ident = int(value.get("id"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if kind not in ("movie", "tv") or not 0 < ident < 10**9 or not title:
         return None
@@ -281,6 +285,16 @@ def watching_of(value) -> dict | None:
         if kind == "tv" and isinstance(number, int) and 0 <= number < 10000:
             result[field] = number
     return result
+
+
+def ident_of(value) -> int | None:
+    if isinstance(value, bool) or isinstance(value, float):
+        return None
+    try:
+        ident = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return ident if 0 < ident < ID_MAX else None
 
 
 def friend_view(state: State, row, now: float) -> dict:
@@ -295,8 +309,15 @@ def friend_view(state: State, row, now: float) -> dict:
         "online": online,
         "lastSeen": last_seen,
         "watching": seen.get("watching") if online and row["show_activity"] and seen else None,
-        "room": state.party.friend_room(row["id"]) if not hidden else None,
+        "room": friend_room(state, row) if not hidden else None,
     }
+
+
+def friend_room(state: State, row) -> dict | None:
+    room = state.party.friend_room(row["id"])
+    if room and not row["show_activity"]:
+        return {**room, "title": None}
+    return room
 
 
 def person_of(row, at: int) -> dict:
@@ -342,8 +363,9 @@ async def presence(request: web.Request) -> web.Response:
     if data.get("state") == "offline":
         state.presence.pop(user_id, None)
         state.alive.pop(user_id, None)
-        async with state.lock:
-            state.store.note_seen(user_id, int(now))
+        if not user["invisible"]:
+            async with state.lock:
+                state.store.note_seen(user_id, int(now))
         state.seen_written[user_id] = now
         return web.json_response({"ok": True})
     state.alive[user_id] = now
@@ -352,7 +374,8 @@ async def presence(request: web.Request) -> web.Response:
     if now - state.seen_written.get(user_id, 0) > SEEN_WRITE_SECONDS:
         state.seen_written[user_id] = now
         async with state.lock:
-            state.store.note_seen(user_id, int(now))
+            if not user["invisible"]:
+                state.store.note_seen(user_id, int(now))
             state.store.note_active(user_id, int(now))
     return web.json_response(social(state, user_id))
 
@@ -416,10 +439,12 @@ async def put_card(request: web.Request) -> web.Response:
         return error("card_too_big", 413)
     try:
         card = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return error("card_invalid")
     if not isinstance(card, dict):
         return error("card_invalid")
+    if request["user"]["invisible"]:
+        return web.json_response({"ok": True})
     async with state.lock:
         state.store.save_card(user_id, json.dumps(card, ensure_ascii=False, separators=(",", ":")), int(time.time()))
     return web.json_response({"ok": True})
@@ -429,9 +454,8 @@ async def put_card(request: web.Request) -> web.Response:
 async def friend_card(request: web.Request) -> web.Response:
     state: State = request.app["state"]
     user_id = request["user"]["id"]
-    try:
-        other_id = int(request.query.get("id", ""))
-    except ValueError:
+    other_id = ident_of(request.query.get("id", ""))
+    if other_id is None:
         return error("friend_not_found", 404)
     if not state.count(("card-read", user_id), CARD_READS_PER_HOUR, 3600):
         return error("friend_too_often", 429)
@@ -569,7 +593,10 @@ async def friend_request(request: web.Request) -> web.Response:
     try:
         async with state.lock:
             if isinstance(data.get("id"), int):
-                result, other = state.store.request_friend_by_id(user_id, data["id"])
+                wanted = ident_of(data["id"])
+                if wanted is None:
+                    raise StoreError("friend_not_found")
+                result, other = state.store.request_friend_by_id(user_id, wanted)
             else:
                 result, other = state.store.request_friend(user_id, str(data.get("code", "")))
     except StoreError as failure:
@@ -583,9 +610,8 @@ def friend_action(name: str):
         state: State = request.app["state"]
         user_id = request["user"]["id"]
         data = await body_json(request)
-        try:
-            other = int(data.get("id"))
-        except (TypeError, ValueError):
+        other = ident_of(data.get("id"))
+        if other is None:
             return error("friend_not_found")
         try:
             async with state.lock:

@@ -94,7 +94,7 @@ def clean_code(text: str) -> str:
 
 
 def clean_name(text: str) -> str:
-    text = "".join(char for char in (text or "") if char.isprintable() or char.isspace())
+    text = "".join(char for char in (text if isinstance(text, str) else "") if char.isprintable() or char.isspace())
     return " ".join(text.split())[:NAME_LIMIT]
 
 
@@ -295,7 +295,9 @@ class Store:
     def account_stats(self, now: int, online_ids: set) -> dict:
         def seen_since(since: int) -> int:
             rows = self.db.execute("select id from users where last_seen >= ?", (since,)).fetchall()
-            return len({row["id"] for row in rows} | online_ids)
+            day = time.strftime("%Y-%m-%d", time.gmtime(since))
+            active = self.db.execute("select distinct user_id from active_days where day > ?", (day,)).fetchall()
+            return len({row["id"] for row in rows} | {row["user_id"] for row in active} | online_ids)
 
         days = self.db.execute(
             "select day, count(*) as n from active_days where day >= ? group by day order by day",

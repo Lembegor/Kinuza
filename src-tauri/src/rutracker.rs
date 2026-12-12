@@ -24,6 +24,7 @@ const ERROR_BUSY: &str = "tracker_busy";
 
 static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static REVEAL_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ACCOUNT_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 struct ShownWindow;
 
@@ -80,7 +81,7 @@ const PROBE_SCRIPT: &str = r##"(() => {
   if (!challenge) {
     try { data = (__EXTRACT__)(); } catch (_) { data = null; }
   }
-  return JSON.stringify({ challenge, guest, data });
+  return JSON.stringify({ challenge, guest, data, path: location.pathname, title: document.title.slice(0, 60) });
 })()"##;
 
 const SEARCH_EXTRACTOR: &str = r##"() => {
@@ -227,6 +228,10 @@ struct PageReport {
     challenge: bool,
     guest: bool,
     data: Value,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    title: String,
 }
 
 impl PageReport {
@@ -354,6 +359,7 @@ impl Worker {
         let mut shown_deadline = Instant::now() + SHOWN_PAGE_TIMEOUT;
         let mut shown = visible.then(ShownWindow::mark);
         let mut challenge_since: Option<Instant> = None;
+        let mut guest_noted = false;
         let mut probe_timer = tokio::time::interval(PROBE_INTERVAL);
         probe_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
         REVEAL_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -409,6 +415,23 @@ impl Worker {
                         continue;
                     }
                     challenge_since = None;
+                    if report.guest && !guest_noted && !report.path.ends_with("/login.php") {
+                        guest_noted = true;
+                        let kept = self
+                            .window
+                            .cookies_for_url(forum_url("index.php"))
+                            .map(|cookies| cookies.iter().any(|cookie| cookie.name() == SESSION_COOKIE && !cookie.value().is_empty()));
+                        tracing::warn!(
+                            "rutracker: the forum shows a signed-out page at {} (\"{}\"), session cookie {}",
+                            report.path,
+                            report.title,
+                            match kept {
+                                Ok(true) => "is still here",
+                                Ok(false) => "is gone",
+                                Err(_) => "could not be read",
+                            }
+                        );
+                    }
                     if let Some(result) = on_page(report) {
                         return result;
                     }
@@ -535,7 +558,22 @@ pub struct RutrackerAccount {
 pub async fn rutracker_account(app: AppHandle) -> Result<RutrackerAccount, String> {
     let main = app.get_webview_window(MAIN_WINDOW_LABEL).ok_or_else(|| ERROR_UNEXPECTED_PAGE.to_owned())?;
     let cookies = main.cookies_for_url(forum_url("index.php")).map_err(|error| error.to_string())?;
-    Ok(RutrackerAccount { signed_in: cookies.iter().any(|cookie| cookie.name() == SESSION_COOKIE && !cookie.value().is_empty()) })
+    let session = cookies.iter().find(|cookie| cookie.name() == SESSION_COOKIE && !cookie.value().is_empty());
+    let signed_in = session.is_some();
+    let state = if signed_in { 2 } else { 1 };
+    let before = ACCOUNT_STATE.swap(state, std::sync::atomic::Ordering::Relaxed);
+    if before != state {
+        let names: Vec<&str> = cookies.iter().map(|cookie| cookie.name()).filter(|name| !is_cloudflare_cookie(name)).collect();
+        let lasting = session.map(|cookie| if cookie.expires_datetime().is_some() { "kept between launches" } else { "only until the app closes" });
+        tracing::info!(
+            "rutracker: account {}{} (forum cookies: {}{})",
+            if signed_in { "is signed in" } else { "is not signed in" },
+            if before == 2 { ", it was signed in a moment ago" } else { "" },
+            if names.is_empty() { "none".to_owned() } else { names.join(", ") },
+            lasting.map(|text| format!(", session {text}")).unwrap_or_default()
+        );
+    }
+    Ok(RutrackerAccount { signed_in })
 }
 
 const COOKIE_DELETE_TIMEOUT: Duration = Duration::from_secs(5);

@@ -63,3 +63,28 @@ export const mpv = {
     return listen<MpvEvent>("mpv-event", (message) => handler(message.payload));
   },
 };
+
+const filtersBrokenKey = "kinuza-audio-filters-broken";
+const filtersRetryMs = 14 * 86_400_000;
+let filtersBroken: boolean | null = null;
+
+export function audioFiltersBroken(): boolean {
+  if (filtersBroken === null) {
+    try {
+      const at = Number(localStorage.getItem(filtersBrokenKey) ?? 0);
+      filtersBroken = at > 0 && Date.now() - at < filtersRetryMs;
+    } catch {
+      filtersBroken = false;
+    }
+  }
+  return filtersBroken;
+}
+
+export function noteAudioFiltersBroken(): void {
+  filtersBroken = true;
+  try {
+    localStorage.setItem(filtersBrokenKey, String(Date.now()));
+  } catch {
+    return;
+  }
+}

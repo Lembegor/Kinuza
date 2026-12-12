@@ -11,7 +11,7 @@ import { forgetPublishedCard, publishCard } from "./friendCard";
 import { useInbox } from "./inbox";
 import { useLibrary } from "./library";
 import { useProfile } from "./profile";
-import { useSettings } from "./settings";
+import { machineKeys, settingsInMainProfile, useSettings } from "./settings";
 import { useUi } from "./ui";
 
 const metaStore = "cloud-sync";
@@ -172,14 +172,14 @@ async function cloudIsBehind(text: string): Promise<boolean> {
   }
 }
 
-async function absorb(text: string, applySettings: boolean): Promise<void> {
+async function absorb(text: string, applySettings: boolean, firstSync: boolean): Promise<void> {
   const backup = JSON.parse(text) as Record<string, unknown>;
   if (backup.app !== backupMarker) throw new Error("sync_damaged");
   const parsed = parseAccountData(backup.account);
   if (!parsed) throw new Error("sync_damaged");
   if (parsed.data.version > accountDataVersion) throw new Error("sync_newer");
   useLibrary.getState().mergeAccountData(parsed.data);
-  if (backup.profile) useProfile.getState().mergeProfile(backup.profile);
+  if (backup.profile) useProfile.getState().mergeProfile(backup.profile, firstSync);
   if (Array.isArray(backup.activity)) {
     const removed = useLibrary.getState().removed;
     const events = (backup.activity as ActivityEvent[]).filter(
@@ -188,7 +188,10 @@ async function absorb(text: string, applySettings: boolean): Promise<void> {
     await addActivity(events);
   }
   if (applySettings && backup.settings && typeof backup.settings === "object") {
-    const incoming = Object.fromEntries(Object.entries(backup.settings as Record<string, unknown>).filter(([key]) => !deviceSettings.includes(key)));
+    const shared: readonly string[] = settingsInMainProfile() ? [] : machineKeys;
+    const incoming = Object.fromEntries(
+      Object.entries(backup.settings as Record<string, unknown>).filter(([key]) => !deviceSettings.includes(key) && !shared.includes(key)),
+    );
     useSettings.getState().patch(incoming);
   }
 }
@@ -234,7 +237,7 @@ async function runSync(): Promise<void> {
       let pushed = false;
       if (pulled.text !== null) {
         const behind = await cloudIsBehind(pulled.text);
-        await absorb(pulled.text, meta.revision === 0 && freshDevice());
+        await absorb(pulled.text, meta.revision === 0 && freshDevice(), meta.revision === 0);
         meta.revision = pulled.revision;
         const after = await backupText();
         if (!dirty && !behind) {
@@ -485,7 +488,7 @@ async function adopt(account: Account, created: boolean): Promise<void> {
   saveMeta();
   useAccount.setState({ phase: "signedIn", account });
   const profile = useProfile.getState();
-  if (profile.loaded && !profile.name.trim() && account.name) profile.patch({ name: account.name });
+  if (account.name) profile.suggestName(account.name);
   if (created) void backend.appLog("account: a new account was made");
   startLoops();
 }

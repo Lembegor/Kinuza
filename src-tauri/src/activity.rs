@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -12,7 +12,7 @@ use crate::AppState;
 
 const ACTIVITY_FOLDER_NAME: &str = "activity";
 const MAX_EVENT_BYTES: usize = 8 * 1024;
-const MAX_BATCH: usize = 500;
+const MAX_BATCH: usize = 50_000;
 const MILLIS_PER_DAY: i64 = 86_400_000;
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -86,10 +86,18 @@ pub fn read(data_dir: &Path, since: i64) -> Vec<Value> {
     files
         .into_iter()
         .filter(|path| path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name >= first.as_str()))
-        .filter_map(|path| fs::File::open(path).ok())
-        .flat_map(|file| BufReader::new(file).lines().map_while(Result::ok).collect::<Vec<_>>())
+        .filter_map(|path| fs::read(path).ok())
+        .flat_map(|bytes| text_lines(&bytes).into_iter().flatten().collect::<Vec<_>>())
         .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
         .filter(|event| valid(event).is_some_and(|at| at >= since))
+        .collect()
+}
+
+fn text_lines(bytes: &[u8]) -> Vec<Option<String>> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| std::str::from_utf8(raw).ok().map(|line| line.trim_end_matches('\r').to_owned()))
         .collect()
 }
 
@@ -109,18 +117,17 @@ fn month_files(folder: &Path) -> Vec<PathBuf> {
 }
 
 fn rewrite(path: &Path, keep: impl Fn(&Value) -> bool) -> Result<usize, String> {
-    let Ok(file) = fs::File::open(path) else { return Ok(0) };
-    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
-    let mut kept = String::new();
+    let Ok(bytes) = fs::read(path) else { return Ok(0) };
+    let mut kept: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut dropped = 0;
-    for line in &lines {
-        let keep_line = match serde_json::from_str::<Value>(line) {
-            Ok(event) => keep(&event),
-            Err(_) => true,
+    for raw in bytes.split(|byte| *byte == b'\n').filter(|raw| !raw.is_empty()) {
+        let keep_line = match std::str::from_utf8(raw).ok().and_then(|line| serde_json::from_str::<Value>(line).ok()) {
+            Some(event) => keep(&event),
+            None => true,
         };
         if keep_line {
-            kept.push_str(line);
-            kept.push('\n');
+            kept.extend_from_slice(raw);
+            kept.push(b'\n');
         } else {
             dropped += 1;
         }
@@ -131,7 +138,7 @@ fn rewrite(path: &Path, keep: impl Fn(&Value) -> bool) -> Result<usize, String> 
     if kept.is_empty() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
     } else {
-        crate::store::write_atomic(path, kept.as_bytes()).map_err(|error| error.to_string())?;
+        crate::store::write_atomic(path, &kept).map_err(|error| error.to_string())?;
     }
     Ok(dropped)
 }
@@ -186,6 +193,36 @@ pub fn activity_read(state: State<'_, AppState>, since: Option<i64>) -> Vec<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_torn_line_does_not_hide_or_destroy_what_follows() {
+        let dir = std::env::temp_dir().join(format!("kinuza-activity-torn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let at = 1_790_000_000_000i64;
+        append(&dir, &[serde_json::json!({ "id": "a", "type": "play", "at": at })]).unwrap();
+        let file = folder(&dir).join(month_file(at));
+        let mut bytes = fs::read(&file).unwrap();
+        bytes.extend_from_slice(b"{\"id\":\"torn\",\"title\":\"\xd0");
+        bytes.extend_from_slice(b"\n");
+        fs::write(&file, &bytes).unwrap();
+        append(&dir, &[serde_json::json!({ "id": "b", "type": "play", "at": at + 1 }), serde_json::json!({ "id": "c", "type": "play", "at": at + 2 })]).unwrap();
+        let ids = |events: Vec<Value>| events.iter().filter_map(|event| event_id(event).map(str::to_owned)).collect::<Vec<_>>();
+        assert_eq!(ids(read(&dir, 0)), vec!["a", "b", "c"]);
+        assert_eq!(edit(&dir, &["b".to_owned()], &[]).unwrap(), 1);
+        assert_eq!(ids(read(&dir, 0)), vec!["a", "c"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_batches_are_stored_whole() {
+        let dir = std::env::temp_dir().join(format!("kinuza-activity-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let at = 1_790_000_000_000i64;
+        let events: Vec<Value> = (0..1200).map(|index| serde_json::json!({ "id": format!("e{index}"), "type": "watched", "at": at + index })).collect();
+        assert_eq!(append(&dir, &events).unwrap(), 1200);
+        assert_eq!(read(&dir, 0).len(), 1200);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn events_go_to_their_month_and_read_back() {

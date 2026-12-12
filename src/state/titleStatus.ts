@@ -99,6 +99,7 @@ export function applyRating(title: TitleRef, rating: number | null): void {
 
   if (title.type === "movie") {
     const movieKey = unitKey("movie", title.id);
+    if (useUi.getState().player?.unitKey === movieKey) return;
     const progressBefore = state.progress[movieKey];
     applyStatus(title, "completed");
     useUi.getState().toast(t("title.rated.movieDone"), "info", {

@@ -220,8 +220,8 @@ function withAutoStatus(
   else if (status !== "completed") status = "watching";
 
   if (entry && entry.status === status) return tracked;
-  if (entry) return { ...tracked, [key]: { ...entry, status } };
   const now = Date.now();
+  if (entry) return { ...tracked, [key]: { ...entry, status, updatedAt: now, fieldsUpdatedAt: { ...entry.fieldsUpdatedAt, status: now } } };
   return { ...tracked, [key]: { ...title, status, rating: null, addedAt: now, updatedAt: now } };
 }
 
@@ -539,6 +539,8 @@ export const useLibrary = create<LibraryState>((set, get) => {
         const firstRun = !data.onboardedAt && isEmpty(data.tracked) && isEmpty(data.progress);
         set({ ...data, firstRun, loaded: true, unreadable: false });
         if (dropped.count > 0 && document) {
+          libraryShrinkAllowed = true;
+          progressShrinkAllowed = true;
           report("library", "journal.library.dropped", String(dropped.count));
           await backend.storeSet(quarantineStoreName, document.text).catch(() => undefined);
           useUi.getState().toast(t("library.dropped", { count: dropped.count }), "info");
@@ -562,6 +564,7 @@ export const useLibrary = create<LibraryState>((set, get) => {
     setRewatches: (title, rewatches) => patchEntry(title, { rewatches: Math.max(0, Math.min(maxRewatches, Math.round(rewatches))) }),
 
     removeTracked(key) {
+      libraryShrinkAllowed = true;
       update((state) => {
         const tracked = { ...state.tracked };
         delete tracked[key];

@@ -236,6 +236,8 @@ class Tracker:
         self.state_since = time.time()
         self.last_ok = 0.0
         self.notified = False
+        self.notified_state = ""
+        self.challenge_on_page = False
         self.down_streak = 0
         self.inflight: dict[str, asyncio.Future] = {}
 
@@ -278,8 +280,11 @@ class Tracker:
             if self.notified:
                 await notify("Kinuza: поиск RuTracker через сервер снова работает.")
             self.notified = False
-        elif previous in ("ready", "starting") and state in ("login_required", "challenge"):
+            self.notified_state = ""
+            self.challenge_on_page = False
+        elif state in ("login_required", "challenge") and (previous in ("ready", "starting") or self.notified_state != state):
             self.notified = True
+            self.notified_state = state
             if state == "challenge" and self.page is not None:
                 try:
                     await self.page.bring_to_front()
@@ -326,8 +331,15 @@ class Tracker:
         self.crashed = False
         self.page = await context.new_page()
         self.page.on("crash", lambda _: setattr(self, "crashed", True))
-        await self.page.goto(forum_url("index.php"), wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT * 1000)
-        await self.page.evaluate(f"window.name = {json.dumps(PAGE_MARK)}")
+        try:
+            await self.page.goto(forum_url("index.php"), wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT * 1000)
+            await self.page.evaluate(f"window.name = {json.dumps(PAGE_MARK)}")
+        except Exception as error:
+            if self.crashed or self.page.is_closed() or not self.browser.is_connected():
+                raise
+            log.warning("first page load failed: %s", type(error).__name__)
+            await self.drop_page()
+            raise GatewayError("gateway_timeout", 504)
 
     async def submit(self, priority: int, url: str, extractor: str, accept, timeout: float = PAGE_TIMEOUT,
                      navigate: bool = True, probe: bool = False) -> object:
@@ -362,7 +374,7 @@ class Tracker:
                 job.future.set_exception(self.unavailable())
                 continue
             try:
-                if job.priority == 2:
+                if job.priority == 2 and not job.probe:
                     self.count("tracker_background")
                 result = await self.open(job)
                 if not job.future.done():
@@ -386,6 +398,8 @@ class Tracker:
     async def open(self, job: Job) -> object:
         try:
             await self.connect()
+        except GatewayError:
+            raise
         except Exception as error:
             log.warning("browser unavailable: %s", type(error).__name__)
             raise await self.browser_failed()
@@ -424,6 +438,7 @@ class Tracker:
                 if report["challenge"]:
                     challenged_at = challenged_at or time.monotonic()
                     if time.monotonic() - challenged_at > CHALLENGE_GRACE:
+                        self.challenge_on_page = True
                         await self.set_state("challenge")
                         raise GatewayError("gateway_challenge")
                 elif report["guest"]:
@@ -446,7 +461,7 @@ class Tracker:
         probe_url = forum_url(f"tracker.php?nm={cp1251(PROBE_QUERY)}&{SEARCH_ORDER}")
         while True:
             if self.state != "ready":
-                waiting = self.state == "challenge" and self.page is not None and "tracker.php" in self.page.url
+                waiting = self.state == "challenge" and self.challenge_on_page and self.page is not None and "tracker.php" in self.page.url
                 try:
                     await self.submit(2, probe_url, SEARCH_EXTRACTOR, search_accept, navigate=not waiting, probe=True)
                 except GatewayError:
@@ -698,6 +713,7 @@ async def torrent(request: web.Request) -> web.Response:
         result = await tracker.submit(PRIORITY[kind], forum_url(f"viewtopic.php?t={tid}"), extractor, pending_accept("*"),
                                       navigate=False)
         if result.get("error") == "challenge":
+            tracker.challenge_on_page = False
             await tracker.set_state("challenge")
             raise GatewayError("gateway_challenge")
         if not result.get("data"):
@@ -710,6 +726,7 @@ async def torrent(request: web.Request) -> web.Response:
         stamp = int(time.time())
         db.execute("INSERT INTO torrents(id, data, fetched, used) VALUES(?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
                    "data = excluded.data, fetched = excluded.fetched, used = excluded.used", (tid, fetched, stamp, stamp))
+        remember_seen(db, [{"id": tid}])
         prune(db)
         tracker.count("torrent_fetched")
         return fetched

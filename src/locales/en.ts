@@ -96,7 +96,7 @@ export const en: Messages = {
   "diagnostics.journal.copyFailed": "Could not copy the journal",
   "diagnostics.journal.clear": "Clear",
   "diagnostics.journal.repeated": "Times repeated: {count}",
-  "diagnostics.journal.heading": "Kinuza {version} — journal of problems, {time}",
+  "diagnostics.journal.heading": "Kinuza {version} - journal of problems, {time}",
   "journal.area.catalog": "Catalog",
   "journal.area.downloads": "Downloads",
   "journal.area.player": "Player",
@@ -157,7 +157,7 @@ export const en: Messages = {
   "settings.storage.value": "{free} free of {total}. Downloads take up {used}.",
   "settings.autoDelete": "Delete what has been watched",
   "settings.autoDelete.note": "Once everything attached to a torrent has been watched, its files are deleted from the disk.",
-  "settings.autoDelete.done": "“{title}” watched — files deleted",
+  "settings.autoDelete.done": "“{title}” watched - files deleted",
   "settings.accounts": "Accounts",
   "settings.accounts.signIn": "Sign in",
   "settings.accounts.signOut": "Sign out",
@@ -914,7 +914,7 @@ export const en: Messages = {
   "title.sources": "Sources",
   "title.sources.empty.title": "No source yet",
   "title.sources.empty.text":
-    "Find a release or add a magnet link or a .torrent file. You can watch the movie online without saving it, or download it — and still start watching right away. A link can simply be pasted (Ctrl+V), and a file dragged into the window.",
+    "Find a release or add a magnet link or a .torrent file. You can watch the movie online without saving it, or download it - and still start watching right away. A link can simply be pasted (Ctrl+V), and a file dragged into the window.",
   "title.source.missing": "not in downloads",
   "title.source.online": "online",
   "title.source.online.note": "The file isn’t saved: what was downloaded is deleted when you close the player",
@@ -966,7 +966,7 @@ export const en: Messages = {
   "library.watchedOf.other": "{watched} of {count} episodes",
   "library.empty.title": "Your list is empty",
   "library.empty.text":
-    "Open a movie or series and pick a status — “Planned”, “Watching”, “Completed”. Everything you start watching ends up here on its own.",
+    "Open a movie or series and pick a status - “Planned”, “Watching”, “Completed”. Everything you start watching ends up here on its own.",
   "library.filtered.empty.title": "Nothing here yet",
   "library.filtered.empty.text": "No titles have this status.",
 
@@ -1137,7 +1137,7 @@ export const en: Messages = {
   "player.audioModule.downloading": "Downloading the audio module… {percent}%",
   "player.audioModule.failed": "Couldn’t download the audio module.",
   "player.audioModule.needed":
-    "The audio in this file is in a format the player can’t play on its own. It needs the audio module — a one-time download ({size}).",
+    "The audio in this file is in a format the player can’t play on its own. It needs the audio module - a one-time download ({size}).",
   "player.audioModule.install": "Download and turn on sound",
   "player.hide": "Hide",
   "player.subtitles.off": "Off",
@@ -1168,7 +1168,7 @@ export const en: Messages = {
   "addSource.title.placeholder": "Title",
   "addSource.title.suggested": "Open in the app right now",
   "addSource.title.searching": "Searching…",
-  "addSource.title.notFound": "Nothing found — adjust the title.",
+  "addSource.title.notFound": "Nothing found - adjust the title.",
   "addSource.title.enter": "Enter a title.",
   "addSource.watchOnline": "Watch online",
   "addSource.modes.hint":
@@ -1186,7 +1186,7 @@ export const en: Messages = {
 
   "tracker.title": "Find releases",
   "tracker.auth.note":
-    "Searching requires signing in to your RuTracker account. The site opens in a separate window — you enter your username and password right there.",
+    "Searching requires signing in to your RuTracker account. The site opens in a separate window - you enter your username and password right there.",
   "tracker.slow.note": "RuTracker is taking a while. It may be checking that you're not a robot: if a RuTracker window opened, complete the check there.",
   "tracker.slow.show": "Show the RuTracker window",
   "tracker.auth.login": "Sign in to RuTracker",
@@ -1461,12 +1461,12 @@ export const en: Messages = {
   "onboarding.continue": "Continue",
   "onboarding.start": "Start",
   "onboarding.picks.title": "What do you like?",
-  "onboarding.picks.text": "Pick movies and series you love — recommendations will start from them.",
+  "onboarding.picks.text": "Pick movies and series you love - recommendations will start from them.",
   "onboarding.picks.search": "Find a movie or series",
   "onboarding.picks.grid": "Movies and series to pick from",
   "onboarding.picks.count.none": "Pick at least {target} for better recommendations",
-  "onboarding.picks.count.more": "{count} picked — pick at least {more} more for better recommendations",
-  "onboarding.picks.count.enough": "{count} picked — you can continue",
+  "onboarding.picks.count.more": "{count} picked - pick at least {more} more for better recommendations",
+  "onboarding.picks.count.enough": "{count} picked - you can continue",
   "onboarding.picks.empty": "Nothing found. Try another name.",
   "onboarding.howTo.title": "How to watch in Kinuza",
   "onboarding.howTo.find": "Find a movie or series",
@@ -2249,4 +2249,9 @@ export const en: Messages = {
   "serverNotice.title": "The Kinuza server can't search RuTracker right now",
   "serverNotice.text": "RuTracker is not letting the Kinuza server in, so its releases are unavailable. Sign in to your own RuTracker account and search will run from your computer. Releases from other trackers work as usual.",
   "serverNotice.never": "Don't show again",
+  "player.audio.mode.unsupported": "Sound modes do not work on this device yet - audio plays unprocessed.",
+  "settings.accounts.rutracker.signingIn": "Waiting for sign-in…",
+  "settings.accounts.rutracker.signingInNote": "The RuTracker window is open - sign in there. If you can't see it, it may be behind this one.",
+  "tracker.group.foreign": "A different title - check it is what you want",
+  "tracker.foreign.show": "Show releases with similar titles · {count}",
 };

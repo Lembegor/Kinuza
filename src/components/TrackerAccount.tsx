@@ -60,7 +60,9 @@ export function TrackerAccount() {
       },
     });
 
-  const status = account.loading && !account.data
+  const status = busy && !signedIn
+    ? t("settings.accounts.rutracker.signingInNote")
+    : account.loading && !account.data
     ? t("settings.accounts.checking")
     : account.error || !account.data
       ? t("settings.accounts.unknown")
@@ -77,14 +79,15 @@ export function TrackerAccount() {
         <p>{status}</p>
       </div>
       <div className="setting__actions">
-        {busy && <LoaderCircle size={16} className="spin" />}
         {signedIn ? (
           <button className="button" disabled={busy || !isDesktop} onClick={signOut}>
+            {busy && <LoaderCircle size={15} className="spin" />}
             {t("settings.accounts.signOut")}
           </button>
         ) : (
-          <button className="button" disabled={busy || !isDesktop} onClick={() => void signIn()}>
-            {t("settings.accounts.signIn")}
+          <button className={`button ${server.data && server.data.state !== "ready" ? "button--primary" : ""}`} disabled={busy || !isDesktop} onClick={() => void signIn()}>
+            {busy && <LoaderCircle size={15} className="spin" />}
+            {busy ? t("settings.accounts.rutracker.signingIn") : t("settings.accounts.signIn")}
           </button>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { showPlayer } from "../state/playerPlacement";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, Download, FileUp, Link2, LoaderCircle, Play, Search, X } from "lucide-react";
 import { backend, describeError, isDesktop, type TorrentFile, type TorrentPreview } from "../lib/backend";
@@ -544,7 +545,7 @@ function AddSourceFlow({ request }: { request: AddSourceRequest }) {
       if (mode === "download") {
         toast(t("addSource.toast.downloadStarted", { title: target.title.title }), "success");
       } else if (target.title.type === "movie" && entries.length === 1) {
-        useUi.getState().play({ title: target.title, unitKey: entries[0].unitKey });
+        showPlayer({ title: target.title, unitKey: entries[0].unitKey });
       } else {
         toast(t("addSource.toast.ready", { title: target.title.title }), "success");
       }

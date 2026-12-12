@@ -25,6 +25,7 @@ CACHE_LIMIT = 4000
 TMDB_TIMEOUT = 5.0
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("share")
 
 

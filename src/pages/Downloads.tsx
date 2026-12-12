@@ -9,6 +9,7 @@ import { imageUrl } from "../lib/tmdb";
 import { isWatched, useLibrary, type TitleRef } from "../state/library";
 import { useSettings } from "../state/settings";
 import { etaSeconds, isDownload, torrentProgress, useTorrents, type SpeedSample } from "../state/torrents";
+import { showPlayer } from "../state/playerPlacement";
 import { useUi } from "../state/ui";
 import { useHoverWarm } from "../state/warmup";
 
@@ -128,7 +129,7 @@ function seasonsLabel(units: Unit[]): string {
 }
 
 function usePlayUnit(info: TorrentInfo) {
-  const play = useUi((state) => state.play);
+  const play = showPlayer;
   const progress = useLibrary((state) => state.progress);
   return (unit: Unit) => {
     if (!info.title) return;

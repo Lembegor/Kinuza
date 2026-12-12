@@ -13,7 +13,7 @@ import { useUi } from "./ui";
 const storeName = "achievements";
 const storeVersion = 1;
 const firstCheckMs = 6000;
-const settleMs = 4000;
+const settleMs = 12_000;
 
 export interface Celebration {
   id: string;
@@ -48,6 +48,7 @@ export const useAchievements = create<AchievementsStore>((set) => ({
 }));
 
 let saved: Saved | null = null;
+let savedText = "";
 let loaded = false;
 let running: Promise<void> | null = null;
 let again = false;
@@ -78,7 +79,7 @@ function merge(states: AchievementState[], memory: Saved, now: number): { shown:
     const tier = Math.max(before, state.tier);
     const dates = memory.dates[state.def.id] ?? [];
     const unlocked = Array.from({ length: tier }, (_, index) => state.unlocked[index] ?? dates[index] ?? now);
-    for (let index = before; index < state.tier; index++) fresh.push({ id: state.def.id, tier: index + 1 });
+    if (state.tier > before) fresh.push({ id: state.def.id, tier: state.tier });
     memory.seen[state.def.id] = tier;
     memory.dates[state.def.id] = unlocked;
     return { ...state, tier, unlocked };
@@ -105,7 +106,11 @@ async function check(): Promise<void> {
   const memory: Saved = saved ?? { version: storeVersion, seen: {}, dates: {} };
   const { shown, fresh } = merge(states, memory, now);
   saved = memory;
-  await backend.storeSet(storeName, JSON.stringify(memory));
+  const text = JSON.stringify(memory);
+  if (text !== savedText) {
+    await backend.storeSet(storeName, text);
+    savedText = text;
+  }
   if (first) {
     const earned = shown.filter((state) => state.tier > 0);
     const count = earned.reduce((sum, state) => sum + state.tier, 0);

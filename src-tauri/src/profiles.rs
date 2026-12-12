@@ -17,6 +17,8 @@ const REMOVED_FOLDER: &str = "removed";
 const STORE_FOLDER: &str = "store";
 const MAIN_ID: &str = "main";
 const MAX_PROFILES: usize = 8;
+const TOKEN_FILE: &str = "account.key";
+const REMOVED_KEPT_MS: u64 = 30 * 86_400_000;
 const MAX_NAME_CHARS: usize = 40;
 const COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "violet", "pink"];
 
@@ -120,17 +122,48 @@ pub fn personal_dir(data_dir: &Path) -> PathBuf {
     folder_of(data_dir, &active_id())
 }
 
-fn read_book(data_dir: &Path) -> Book {
-    let mut book: Book = fs::read_to_string(data_dir.join(BOOK_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Book {
-        active: None,
-        ask: true,
-        profiles: Vec::new(),
-    });
+fn found_on_disk(data_dir: &Path) -> Book {
+    let mut book = Book { active: None, ask: true, profiles: Vec::new() };
+    let Ok(entries) = fs::read_dir(data_dir.join(PROFILES_FOLDER)) else { return book };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| valid_id(name))
+        .collect();
+    ids.sort();
+    for (index, id) in ids.into_iter().enumerate() {
+        book.profiles.push(Entry { id, name: String::new(), color: COLORS[(index + 1) % COLORS.len()].to_owned(), created: 0 });
+    }
+    book
+}
+
+fn load_book(data_dir: &Path) -> Result<Book, String> {
+    let path = data_dir.join(BOOK_FILE);
+    let mut book = match crate::store::retrying(|| fs::read_to_string(&path)) {
+        Ok(text) => serde_json::from_str::<Book>(&text).unwrap_or_else(|error| {
+            tracing::warn!("profiles: the list is damaged ({error}), rebuilding it from the profile folders");
+            found_on_disk(data_dir)
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => found_on_disk(data_dir),
+        Err(error) => {
+            tracing::warn!("profiles: could not read the list: {error}");
+            return Err("profiles_busy".to_owned());
+        }
+    };
     book.profiles.retain(|entry| entry.id == MAIN_ID || valid_id(&entry.id));
     if !book.profiles.iter().any(|entry| entry.id == MAIN_ID) {
         book.profiles.insert(0, Entry { id: MAIN_ID.to_owned(), name: String::new(), color: COLORS[5].to_owned(), created: 0 });
     }
-    book
+    Ok(book)
+}
+
+fn read_book(data_dir: &Path) -> Book {
+    load_book(data_dir).unwrap_or_else(|_| Book {
+        active: None,
+        ask: true,
+        profiles: vec![Entry { id: MAIN_ID.to_owned(), name: String::new(), color: COLORS[5].to_owned(), created: 0 }],
+    })
 }
 
 fn write_book(data_dir: &Path, book: &Book) -> Result<(), String> {
@@ -141,7 +174,20 @@ fn write_book(data_dir: &Path, book: &Book) -> Result<(), String> {
     })
 }
 
+fn purge_removed(data_dir: &Path) {
+    let Ok(entries) = fs::read_dir(data_dir.join(PROFILES_FOLDER).join(REMOVED_FOLDER)) else { return };
+    let now = now_ms();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(removed_at) = name.rsplit('-').next().and_then(|stamp| stamp.parse::<u64>().ok()) else { continue };
+        if now.saturating_sub(removed_at) > REMOVED_KEPT_MS && fs::remove_dir_all(entry.path()).is_ok() {
+            tracing::info!("profiles: cleared a profile removed over 30 days ago");
+        }
+    }
+}
+
 pub fn start(data_dir: &Path) {
+    purge_removed(data_dir);
     let book = read_book(data_dir);
     let chosen = book
         .active
@@ -181,7 +227,7 @@ fn clean_name(name: &str) -> String {
 
 fn create(data_dir: &Path, name: &str, color: &str) -> Result<String, String> {
     let _guard = BOOK_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut book = read_book(data_dir);
+    let mut book = load_book(data_dir)?;
     if book.profiles.len() >= MAX_PROFILES {
         return Err("profiles_too_many".to_owned());
     }
@@ -204,7 +250,7 @@ fn create(data_dir: &Path, name: &str, color: &str) -> Result<String, String> {
 
 fn switch(data_dir: &Path, id: &str) -> Result<(), String> {
     let _guard = BOOK_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut book = read_book(data_dir);
+    let mut book = load_book(data_dir)?;
     if !book.profiles.iter().any(|entry| entry.id == id) {
         return Err("profiles_not_found".to_owned());
     }
@@ -219,7 +265,7 @@ fn switch(data_dir: &Path, id: &str) -> Result<(), String> {
 
 fn update(data_dir: &Path, id: &str, name: Option<&str>, color: Option<&str>) -> Result<(), String> {
     let _guard = BOOK_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut book = read_book(data_dir);
+    let mut book = load_book(data_dir)?;
     let entry = book.profiles.iter_mut().find(|entry| entry.id == id).ok_or_else(|| "profiles_not_found".to_owned())?;
     if let Some(name) = name {
         entry.name = clean_name(name);
@@ -235,7 +281,7 @@ fn remove(data_dir: &Path, id: &str) -> Result<(), String> {
     if id == MAIN_ID || id == active_id() || !valid_id(id) {
         return Err("profiles_cannot_remove".to_owned());
     }
-    let mut book = read_book(data_dir);
+    let mut book = load_book(data_dir)?;
     let before = book.profiles.len();
     book.profiles.retain(|entry| entry.id != id);
     if book.profiles.len() == before {
@@ -249,6 +295,7 @@ fn remove(data_dir: &Path, id: &str) -> Result<(), String> {
             tracing::warn!("profiles: could not put {id} aside: {error}");
             "profiles_save_failed".to_owned()
         })?;
+        let _ = fs::remove_file(kept.join(TOKEN_FILE));
     }
     write_book(data_dir, &book)?;
     tracing::info!("profiles: removed {id}");
@@ -266,16 +313,16 @@ fn collect_hashes(value: &Value, found: &mut BTreeSet<String>) {
     }
 }
 
-fn other_sources(data_dir: &Path) -> Vec<String> {
+fn other_sources(data_dir: &Path) -> Result<Vec<String>, String> {
     let active = active_id();
     let mut found = BTreeSet::new();
-    for entry in read_book(data_dir).profiles.iter().filter(|entry| entry.id != active) {
+    for entry in load_book(data_dir)?.profiles.iter().filter(|entry| entry.id != active) {
         let path = folder_of(data_dir, &entry.id).join(STORE_FOLDER).join("library.json");
         if let Some(value) = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
             collect_hashes(&value, &mut found);
         }
     }
-    found.into_iter().collect()
+    Ok(found.into_iter().collect())
 }
 
 pub fn personal_folders(data_dir: &Path) -> Vec<PathBuf> {
@@ -315,13 +362,13 @@ pub fn profiles_remove(state: State<'_, AppState>, id: String) -> Result<(), Str
 #[tauri::command(async)]
 pub fn profiles_set_ask(state: State<'_, AppState>, ask: bool) -> Result<(), String> {
     let _guard = BOOK_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut book = read_book(&state.data_dir);
+    let mut book = load_book(&state.data_dir)?;
     book.ask = ask;
     write_book(&state.data_dir, &book)
 }
 
 #[tauri::command(async)]
-pub fn profiles_other_sources(state: State<'_, AppState>) -> Vec<String> {
+pub fn profiles_other_sources(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     other_sources(&state.data_dir)
 }
 
@@ -369,7 +416,8 @@ mod tests {
         let dir = temp_dir("remove");
         let id = create(&dir, "Петя", "").unwrap();
         fs::write(folder_of(&dir, &id).join(STORE_FOLDER).join("library.json"), r#"{"sources":{"movie:1":[{"infoHash":"ABC"}]}}"#).unwrap();
-        assert_eq!(other_sources(&dir), vec!["abc".to_owned()]);
+        assert_eq!(other_sources(&dir).unwrap(), vec!["abc".to_owned()]);
+        fs::write(folder_of(&dir, &id).join(TOKEN_FILE), "secret").unwrap();
         assert!(remove(&dir, MAIN_ID).is_err());
         switch(&dir, &id).unwrap();
         assert!(remove(&dir, &id).is_err());
@@ -377,7 +425,14 @@ mod tests {
         remove(&dir, &id).unwrap();
         assert_eq!(list(&dir).profiles.len(), 1);
         assert!(!folder_of(&dir, &id).exists());
-        assert_eq!(fs::read_dir(dir.join(PROFILES_FOLDER).join(REMOVED_FOLDER)).unwrap().count(), 1);
+        let kept: Vec<PathBuf> = fs::read_dir(dir.join(PROFILES_FOLDER).join(REMOVED_FOLDER)).unwrap().flatten().map(|entry| entry.path()).collect();
+        assert_eq!(kept.len(), 1);
+        assert!(!kept[0].join(TOKEN_FILE).exists());
+        assert!(kept[0].join(STORE_FOLDER).join("library.json").exists());
+        let old = dir.join(PROFILES_FOLDER).join(REMOVED_FOLDER).join(format!("{id}-{}", now_ms() - REMOVED_KEPT_MS - 1000));
+        fs::rename(&kept[0], &old).unwrap();
+        start(&dir);
+        assert!(!old.exists());
         reset();
     }
 
@@ -388,6 +443,11 @@ mod tests {
         fs::write(dir.join(BOOK_FILE), "{not json").unwrap();
         start(&dir);
         assert_eq!(active_id(), MAIN_ID);
+        fs::create_dir_all(dir.join(PROFILES_FOLDER).join("00aa11bb22cc33dd").join(STORE_FOLDER)).unwrap();
+        fs::create_dir_all(dir.join(PROFILES_FOLDER).join(REMOVED_FOLDER)).unwrap();
+        let rebuilt = load_book(&dir).unwrap();
+        assert_eq!(rebuilt.profiles.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), vec![MAIN_ID, "00aa11bb22cc33dd"]);
+        fs::remove_dir_all(dir.join(PROFILES_FOLDER)).unwrap();
         fs::write(dir.join(BOOK_FILE), r#"{"active":"0123456789abcdef","profiles":[{"id":"0123456789abcdef","name":"x"}]}"#).unwrap();
         start(&dir);
         assert_eq!(active_id(), MAIN_ID);

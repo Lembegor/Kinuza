@@ -76,11 +76,11 @@ import { useSoundSegments } from "./useSoundSegments";
 import { PlayerEpisodes } from "./PlayerEpisodes";
 import { episodeLayout, inLayout } from "../lib/episodeLayout";
 import { isWatched, titleKey, unitKey, useLibrary, type Source } from "../state/library";
-import { useSettings, type AnimeUpscale, type SubtitleBackground, type SubtitleColor, type SubtitleFont, type VideoQuality } from "../state/settings";
+import { useSettings, type AnimeUpscale, type AudioMode, type SubtitleBackground, type SubtitleColor, type SubtitleFont, type VideoQuality } from "../state/settings";
 import { fileProgress, useTorrents } from "../state/torrents";
 import { useUi, type PlayerSession } from "../state/ui";
 import { report } from "../lib/journal";
-import { mpv } from "../lib/mpv";
+import { audioFiltersBroken, mpv, noteAudioFiltersBroken } from "../lib/mpv";
 import { HotkeyList } from "./HotkeyList";
 import { WindowButtons } from "./Shell";
 import { useConvertedAudio } from "./useConvertedAudio";
@@ -885,6 +885,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   audioDelayNow.current = audioDelay;
   const [voiceAt, setVoiceAt] = useState(0);
   const [filterStretch, setFilterStretch] = useState(1);
+  const [filtersBroken, setFiltersBroken] = useState(() => audioFiltersBroken());
+  const [stretchBroken, setStretchBroken] = useState(false);
+  const filterAsked = useRef<{ mode: AudioMode; stretch: number }>({ mode: "off", stretch: 1 });
   const voiceStream = useRef<VoiceStream | null>(null);
   const voiceRestart = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const startVoiceNow = useRef<(stream: VoiceStream, at: number) => Promise<void>>(async () => undefined);
@@ -902,6 +905,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   );
   const heardConverted = usingMpv || conversionStart !== null ? null : (convertedTrack ?? (audioDelay !== 0 ? audioTrack : null));
   const pickedAudio = useRef(false);
+  const audioTrackNow = useRef(audioTrack);
+  audioTrackNow.current = audioTrack;
   const subtitlesDecided = useRef(false);
   const [hint, setHint] = useState<{ text: string; id: number } | null>(null);
   const [onlinePanel, setOnlinePanel] = useState(false);
@@ -1180,8 +1185,49 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   }, [usingMpv, upscaleLevel, generation]);
 
   useEffect(() => {
-    if (usingMpv) void mpv.audioFilter(settings.audioMode, filterStretch).catch(() => undefined);
-  }, [usingMpv, settings.audioMode, filterStretch, generation]);
+    if (!usingMpv) return;
+    const mode = filtersBroken ? "off" : settings.audioMode;
+    const stretch = stretchBroken ? 1 : filterStretch;
+    filterAsked.current = { mode, stretch };
+    void mpv.audioFilter(mode, stretch).catch(() => undefined);
+  }, [usingMpv, settings.audioMode, filterStretch, generation, filtersBroken, stretchBroken]);
+
+  useEffect(() => {
+    if (!usingMpv) return;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void mpv
+      .onEvent((event) => {
+        if (event.event !== "audio-filter-failed") return;
+        const asked = filterAsked.current;
+        const first = !audioFiltersBroken();
+        if (asked.mode !== "off") {
+          noteAudioFiltersBroken();
+          setFiltersBroken(true);
+        } else if (asked.stretch !== 1) {
+          setStretchBroken(true);
+        }
+        void backend.appLog(`player: the sound filter failed (mode ${asked.mode}, stretch ${asked.stretch}), playing without it`);
+        void mpv
+          .audioFilter("off")
+          .catch(() => undefined)
+          .then(() => {
+            const picked = pickedAudio.current && audioTrackNow.current !== null ? mpvPlayer.video.audioId(audioTrackNow.current) : null;
+            return mpv.set("aid", picked ?? "auto").catch(() => undefined);
+          });
+        if (asked.mode === "off") return;
+        if (useSettings.getState().audioMode !== "off") useSettings.getState().patch({ audioMode: "off" });
+        if (first) toast(t("player.audio.mode.unsupported"), "info");
+      })
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else stop = unlisten;
+      });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [usingMpv]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!usingMpv) return;
@@ -3975,12 +4021,14 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                   key={mode}
                   className={`chip ${settings.audioMode === mode ? "is-active" : ""}`}
                   title={t(`player.audio.mode.${mode}.note`)}
+                  disabled={usingMpv && filtersBroken && mode !== "off"}
                   onClick={() => settings.patch({ audioMode: mode })}
                 >
                   {t(`player.audio.mode.${mode}`)}
                 </button>
               ))}
             </div>
+            {usingMpv && filtersBroken && <div className="player__menu-note">{t("player.audio.mode.unsupported")}</div>}
             {media.tracks && audioTrack !== null && (
               <>
               <h3>{t("player.delay.audio")}</h3>
@@ -4294,9 +4342,15 @@ export function Player() {
 
   const toTitle = useCallback(() => {
     if (!titlePath) return;
-    if (location.pathname !== titlePath) navigate(season !== undefined ? `${titlePath}?s=${season}` : titlePath);
+    if (!onPage && location.pathname !== titlePath) navigate(season !== undefined ? `${titlePath}?s=${season}` : titlePath);
     usePlayerPlacement.getState().requestFocus();
-  }, [titlePath, season, location.pathname, navigate]);
+  }, [titlePath, season, location.pathname, navigate, onPage]);
+
+  const focusRequest = placementState.focusRequest;
+  useEffect(() => {
+    if (!titleKey || focusRequest === 0 || !onPage) return;
+    if (location.pathname !== titlePath) navigate(season !== undefined ? `${titlePath}?s=${season}` : titlePath);
+  }, [focusRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!titleKey) {

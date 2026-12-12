@@ -543,6 +543,7 @@ impl Engine {
     }
 
     pub fn set_upload(&self, info_hash: &str, enabled: bool) -> Result<()> {
+        parse_hash(info_hash)?;
         let uploads_by_default = !self.policy.lock().unwrap().upload_off_by_default;
         {
             let mut choices = self.upload_choices.lock().unwrap();
@@ -556,7 +557,7 @@ impl Engine {
         if let Ok(handle) = self.find(info_hash) {
             handle.set_upload_enabled(enabled);
         }
-        tracing::info!("engine: {} upload {}", &info_hash[..info_hash.len().min(8)], if enabled { "on" } else { "off" });
+        tracing::info!("engine: {} upload {}", info_hash.get(..8).unwrap_or(info_hash), if enabled { "on" } else { "off" });
         Ok(())
     }
 
@@ -609,7 +610,7 @@ impl Engine {
             self.save_queue();
         }
         self.resume_handle(&handle).await?;
-        tracing::info!("engine: {} downloads first, the others wait", &info_hash[..info_hash.len().min(8)]);
+        tracing::info!("engine: {} downloads first, the others wait", info_hash.get(..8).unwrap_or(info_hash));
         self.enforce_policy().await;
         Ok(())
     }
@@ -921,7 +922,7 @@ impl Engine {
         }
         let Some(live) = handle.live() else { return Ok(0) };
         let added = peers.iter().filter(|address| live.add_peer_if_not_seen(**address).unwrap_or(false)).count();
-        tracing::info!("engine: {} connects to {added} room peers", &info_hash[..info_hash.len().min(8)]);
+        tracing::info!("engine: {} connects to {added} room peers", info_hash.get(..8).unwrap_or(info_hash));
         Ok(added)
     }
 
@@ -1050,7 +1051,7 @@ impl Engine {
         self.forget_cached(info_hash);
         self.session.delete(TorrentIdOrHash::Hash(handle.info_hash()), true).await?;
         let _ = std::fs::remove_dir_all(self.cache_data_folder(info_hash));
-        tracing::info!("engine: {} removed from the stream cache ({} MB)", &info_hash[..info_hash.len().min(8)], size >> 20);
+        tracing::info!("engine: {} removed from the stream cache ({} MB)", info_hash.get(..8).unwrap_or(info_hash), size >> 20);
         Ok(size)
     }
 
@@ -1075,7 +1076,7 @@ impl Engine {
         if multi_file {
             remove_empty_folders(&named_folder);
         }
-        tracing::info!("engine: {} files deleted, kept for watching online ({} MB)", &info_hash[..info_hash.len().min(8)], size >> 20);
+        tracing::info!("engine: {} files deleted, kept for watching online ({} MB)", info_hash.get(..8).unwrap_or(info_hash), size >> 20);
         Ok(size)
     }
 
@@ -1298,10 +1299,11 @@ impl Engine {
     }
 
     pub async fn add(&self, info_hash: &str, files: Vec<usize>, download_dir: &Path) -> Result<()> {
+        parse_hash(info_hash)?;
         let known = self.find(info_hash).is_ok() || self.parked.lock().unwrap().contains_key(info_hash);
         tracing::info!(
             "engine: {} add asked for files {:?} (known={known}, in session={}, online={})",
-            &info_hash[..info_hash.len().min(8)],
+            info_hash.get(..8).unwrap_or(info_hash),
             files,
             self.find(info_hash).is_ok(),
             self.find(info_hash).is_ok_and(|handle| self.is_online_only(&handle))
@@ -1418,6 +1420,7 @@ impl Engine {
     }
 
     pub async fn delete(&self, info_hash: &str, delete_files: bool) -> Result<()> {
+        parse_hash(info_hash)?;
         let _parking = self.parking.lock().await;
         self.forget_parked(info_hash);
         self.forget_cached(info_hash);
@@ -1434,8 +1437,9 @@ impl Engine {
     }
 
     pub async fn select_files(&self, info_hash: &str, files: &[usize], download_dir: &Path) -> Result<()> {
+        parse_hash(info_hash)?;
         let _parking = self.parking.lock().await;
-        tracing::info!("engine: {} select files {:?}", &info_hash[..info_hash.len().min(8)], files);
+        tracing::info!("engine: {} select files {:?}", info_hash.get(..8).unwrap_or(info_hash), files);
         if let Ok(handle) = self.find(info_hash) {
             if !self.is_online_only(&handle) {
                 self.include_files(&handle, files).await?;
@@ -1447,18 +1451,22 @@ impl Engine {
             return self.move_to_downloads(&handle, files, download_dir).await;
         }
         let (torrent_bytes, parked) = self.parked_torrent(info_hash).ok_or_else(|| anyhow!("torrent_not_found"))?;
-        self.forget_parked(info_hash);
-        self.add_from_bytes(
-            info_hash,
-            torrent_bytes,
-            &parked.name,
-            parked.files.len(),
-            files.to_vec(),
-            download_dir,
-            parked.peers,
-            parked.trackers,
-        )
-        .await
+        let added = self
+            .add_from_bytes(
+                info_hash,
+                torrent_bytes,
+                &parked.name,
+                parked.files.len(),
+                files.to_vec(),
+                download_dir,
+                parked.peers,
+                parked.trackers,
+            )
+            .await;
+        if added.is_ok() {
+            self.forget_parked(info_hash);
+        }
+        added
     }
 
     pub async fn exclude_files(&self, info_hash: &str, files: &[usize]) -> Result<()> {
@@ -1472,7 +1480,7 @@ impl Engine {
         if kept.is_empty() {
             bail!("last_file");
         }
-        tracing::info!("engine: {} stops downloading files {:?}, keeps {:?}", &info_hash[..info_hash.len().min(8)], files, kept);
+        tracing::info!("engine: {} stops downloading files {:?}, keeps {:?}", info_hash.get(..8).unwrap_or(info_hash), files, kept);
         self.session.update_only_files(&handle, &kept).await
     }
 
@@ -1793,7 +1801,7 @@ impl Engine {
         let source = self.cache_data_folder(&info_hash);
         let target = if relative.len() > 1 { download_dir.join(sanitize_folder_name(&name)) } else { download_dir.to_path_buf() };
 
-        crate::store::write_atomic(&self.torrent_file(&info_hash), &torrent_bytes)?;
+        self.park(handle)?;
         self.forget_cached(&info_hash);
         self.session.delete(TorrentIdOrHash::Hash(handle.info_hash()), false).await?;
 
@@ -1811,7 +1819,7 @@ impl Engine {
             .add_from_bytes(&info_hash, torrent_bytes, &name, file_count, files.to_vec(), download_dir, peers, trackers)
             .await;
         if result.is_ok() {
-            let _ = std::fs::remove_file(self.torrent_file(&info_hash));
+            self.forget_parked(&info_hash);
         }
         result
     }

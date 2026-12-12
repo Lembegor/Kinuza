@@ -6,7 +6,7 @@ import { useT } from "../../lib/i18n";
 import { imageUrl, type MediaItem } from "../../lib/tmdb";
 import { entryToRef, isWatched, titleKey, useLibrary, type TitleRef } from "../../state/library";
 import { fileProgress, useTorrents } from "../../state/torrents";
-import { useUi } from "../../state/ui";
+import { showPlayer } from "../../state/playerPlacement";
 
 const doneShare = 0.999;
 const collageSize = 18;
@@ -71,7 +71,7 @@ function unitTitle(unitKey: string, state: ReturnType<typeof useLibrary.getState
 export function DownloadedRow({ skip }: { skip: Set<string> }) {
   const { t, tn } = useT();
   const navigate = useNavigate();
-  const play = useUi((state) => state.play);
+  const play = showPlayer;
   const sources = useLibrary((state) => state.sources);
   const progress = useLibrary((state) => state.progress);
   const tracked = useLibrary((state) => state.tracked);

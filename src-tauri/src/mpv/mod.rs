@@ -299,6 +299,7 @@ where
     let events = app.clone();
     let replies: Replies = Arc::default();
     let waiting = replies.clone();
+    let recover = commands.clone();
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
         let mut last_time = Instant::now() - TIME_EVENT_EVERY;
@@ -315,6 +316,11 @@ where
                     let _ = reply.send(outcome);
                 }
                 continue;
+            }
+            if audio_filter_failed(&message) {
+                tracing::warn!("mpv: this player cannot build the sound filter, playing without it");
+                let _ = recover.send(json!({ "command": ["set_property", "af", ""] }).to_string());
+                let _ = events.emit(EVENT_NAME, json!({ "event": AUDIO_FILTER_FAILED }));
             }
             if journal.note(&message) {
                 continue;
@@ -344,6 +350,13 @@ where
     }
     let _ = commands.send(json!({ "command": ["request_log_messages", MPV_LOG_LEVEL] }).to_string());
     (commands, replies)
+}
+
+const AUDIO_FILTER_FAILED: &str = "audio-filter-failed";
+
+fn audio_filter_failed(message: &Value) -> bool {
+    message.get("event").and_then(Value::as_str) == Some("log-message")
+        && message.get("text").and_then(Value::as_str).is_some_and(|text| text.contains("Audio filter initialized failed"))
 }
 
 #[derive(Default)]
@@ -729,6 +742,13 @@ mod tests {
     fn allowed(command: Value) -> bool {
         let grants = FileGrants::default();
         allowed_command(command.as_array().unwrap(), BASE, &grants)
+    }
+
+    #[test]
+    fn a_failed_sound_filter_is_noticed() {
+        assert!(audio_filter_failed(&json!({ "event": "log-message", "prefix": "cplayer", "level": "error", "text": "Audio filter initialized failed!\n" })));
+        assert!(!audio_filter_failed(&json!({ "event": "log-message", "prefix": "cplayer", "text": "Audio: no audio\n" })));
+        assert!(!audio_filter_failed(&json!({ "event": "property-change", "name": "aid", "data": "Audio filter initialized failed" })));
     }
 
     #[test]

@@ -5,6 +5,7 @@ import { isAppLanguage, type AppLanguage } from "../lib/languages";
 import { report } from "../lib/journal";
 import { runBeforeClose } from "../lib/lifecycle";
 import { mpv } from "../lib/mpv";
+import { flushActivity } from "./activity";
 import { flushLibrary } from "./library";
 
 const updateCheckTimeoutMs = 30_000;
@@ -117,6 +118,7 @@ export const useUpdater = create<UpdaterState>((set, get) => ({
         { timeout: updateDownloadTimeoutMs },
       );
       await runBeforeClose();
+      await flushActivity().catch((error) => report("updates", "journal.close.failed", error));
       await flushLibrary().catch((error) => report("updates", "journal.close.failed", error));
       if (mpv.supported) await mpv.quit().catch((error) => report("updates", "journal.close.failed", error));
       if (isDesktop) await backend.stopEngine().catch((error) => report("updates", "journal.close.failed", error));

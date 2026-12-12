@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { backend, freezePersonalWrites, thawPersonalWrites, type ProfileEntry, type ProfilesView } from "../lib/backend";
 import { runBeforeClose } from "../lib/lifecycle";
 import { report } from "../lib/journal";
+import { flushActivity } from "./activity";
 import { flushLibrary } from "./library";
 import { useProfile } from "./profile";
 import { useUi } from "./ui";
@@ -46,6 +47,7 @@ export const useProfiles = create<ProfilesState>((set, get) => ({
     try {
       useUi.getState().closePlayer();
       await runBeforeClose();
+      await flushActivity();
       await flushLibrary();
       await new Promise((resolve) => setTimeout(resolve, settleMs));
       freezePersonalWrites();

@@ -41,8 +41,9 @@ interface ProfileState extends ProfileData {
   showTitle: (key: string) => void;
   dismissCard: (card: string) => void;
   noteJournalSince: (at: number) => void;
+  suggestName: (name: string) => void;
   exportProfile: () => ProfileData;
-  mergeProfile: (other: unknown) => void;
+  mergeProfile: (other: unknown, firstSync?: boolean) => void;
 }
 
 function randomId(): string {
@@ -59,7 +60,7 @@ function fresh(now = Date.now()): ProfileData {
     avatar: null,
     cover: null,
     createdAt: now,
-    updatedAt: now,
+    updatedAt: 0,
     historyPaused: false,
     retention: "forever",
     hidden: {},
@@ -104,8 +105,9 @@ export function parseProfile(raw: unknown): ProfileData | null {
   };
 }
 
-export function mergeProfiles(ours: ProfileData, theirs: ProfileData): ProfileData {
-  const newer = theirs.updatedAt > ours.updatedAt ? theirs : ours;
+export function mergeProfiles(ours: ProfileData, theirs: ProfileData, firstSync = false): ProfileData {
+  const untouched = firstSync && !ours.avatar && !ours.cover;
+  const newer = untouched || theirs.updatedAt > ours.updatedAt ? theirs : ours;
   const hidden = { ...ours.hidden };
   for (const [key, at] of Object.entries(theirs.hidden)) hidden[key] = Math.max(hidden[key] ?? 0, at);
   const archive = { ...ours.archive };
@@ -128,6 +130,7 @@ export function mergeProfiles(ours: ProfileData, theirs: ProfileData): ProfileDa
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let unreadable = false;
 
 function dataOf(state: ProfileState): ProfileData {
   const { version, id, name, avatar, cover, createdAt, updatedAt, historyPaused, retention, hidden, dismissedCards, archive, journalSince } = state;
@@ -135,6 +138,7 @@ function dataOf(state: ProfileState): ProfileData {
 }
 
 function scheduleSave(): void {
+  if (unreadable) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const state = useProfile.getState();
@@ -165,6 +169,8 @@ export const useProfile = create<ProfileState>((set, get) => {
           return;
         }
         stored = null;
+        unreadable = true;
+        void backend.appLog(`profile: could not be read, it is left untouched this session (${String(error).slice(0, 80)})`);
       }
       const parsed = parseProfile(stored);
       const deviceId = isRecord(stored) && typeof stored.deviceId === "string" ? stored.deviceId : randomId();
@@ -185,11 +191,16 @@ export const useProfile = create<ProfileState>((set, get) => {
       set({ journalSince: at });
       scheduleSave();
     },
+    suggestName: (name) => {
+      if (!get().loaded || get().name.trim() || !name.trim()) return;
+      set({ name: name.trim() });
+      scheduleSave();
+    },
     exportProfile: () => dataOf(get()),
-    mergeProfile(other) {
+    mergeProfile(other, firstSync = false) {
       const parsed = parseProfile(other);
       if (!parsed || !get().loaded) return;
-      set(mergeProfiles(dataOf(get()), parsed));
+      set(mergeProfiles(dataOf(get()), parsed, firstSync));
       scheduleSave();
     },
   };

@@ -252,7 +252,7 @@ fn percent_decode(text: &str) -> String {
         match bytes[index] {
             b'+' => out.push(b' '),
             b'%' if index + 2 < bytes.len() => {
-                if let Ok(value) = u8::from_str_radix(&text[index + 1..index + 3], 16) {
+                if let Some(value) = std::str::from_utf8(&bytes[index + 1..index + 3]).ok().and_then(|pair| u8::from_str_radix(pair, 16).ok()) {
                     out.push(value);
                     index += 2;
                 } else {
