@@ -280,6 +280,14 @@ fn port_is_free(port: u16) -> bool {
     tcp && udp
 }
 
+/// Connections of a run that ended a moment ago can hold its port, which [`port_is_free`] does not see on Unix.
+fn address_taken(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|cause| cause.kind() == std::io::ErrorKind::AddrInUse)
+            || cause.to_string().contains("Address already in use")
+    })
+}
+
 fn random_port() -> u16 {
     LISTEN_PORT_FIRST + (crate::store::random_u64() % u64::from(LISTEN_PORT_SPAN)) as u16
 }
@@ -338,8 +346,14 @@ impl Engine {
         std::fs::create_dir_all(&persistence_dir).ok();
         std::fs::create_dir_all(&cache_dir).ok();
 
-        let (listen_port, dht_port) = choose_ports(&cache_dir);
-        let (session, session_reset) = match Self::open_session(&default_output, &persistence_dir, listen_port, dht_port).await {
+        let (mut listen_port, mut dht_port) = choose_ports(&cache_dir);
+        let mut opened = Self::open_session(&default_output, &persistence_dir, listen_port, dht_port).await;
+        if opened.as_ref().err().is_some_and(address_taken) {
+            tracing::warn!("session: port {listen_port} or {dht_port} is still held by the last run, taking others this time");
+            (listen_port, dht_port) = (choose_port(0, listen_port, "listen"), choose_port(0, dht_port, "DHT"));
+            opened = Self::open_session(&default_output, &persistence_dir, listen_port, dht_port).await;
+        }
+        let (session, session_reset) = match opened {
             Ok(session) => (session, false),
             Err(error) => {
                 tracing::error!("session: could not start with the saved torrents: {error:#}");
@@ -2413,6 +2427,14 @@ mod tests {
         let map = pieces(0, 400, &[true, false, true, true]);
         assert_eq!(map.buckets(4), vec![255, 0, 255, 255]);
         assert_eq!(map.buckets(2), vec![127, 255]);
+    }
+
+    #[test]
+    fn a_taken_port_is_told_from_other_failures() {
+        let taken = std::io::Error::from(std::io::ErrorKind::AddrInUse);
+        assert!(address_taken(&anyhow::Error::from(taken).context("error binding")));
+        assert!(address_taken(&anyhow!("error starting TCP listener: error binding: Address already in use (os error 98)")));
+        assert!(!address_taken(&anyhow!("the saved torrents are damaged")));
     }
 
     #[test]

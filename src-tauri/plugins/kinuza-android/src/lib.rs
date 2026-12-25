@@ -8,8 +8,14 @@ use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
     Manager, Wry,
 };
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-pub struct Host(PluginHandle<Wry>);
+/// `orders` carries the calls nobody waits for, so they reach Kotlin in the order they were made: a page has to be open
+/// before it can be shown.
+pub struct Host {
+    handle: PluginHandle<Wry>,
+    orders: UnboundedSender<(&'static str, Value)>,
+}
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -26,14 +32,21 @@ pub struct Storage {
 }
 
 impl Host {
-    /// Fire and forget: Kotlin does the work on the main thread, and nobody here can act on a failure but the journal.
-    fn tell(&self, command: &'static str, payload: Value) {
-        let handle = self.0.clone();
+    fn new(handle: PluginHandle<Wry>) -> Self {
+        let (orders, mut queue) = unbounded_channel::<(&'static str, Value)>();
+        let kotlin = handle.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = handle.run_mobile_plugin_async::<Value>(command, payload).await {
-                tracing::warn!("android: {command} failed: {error}");
+            while let Some((command, payload)) = queue.recv().await {
+                if let Err(error) = kotlin.run_mobile_plugin_async::<Value>(command, payload).await {
+                    tracing::warn!("android: {command} failed: {error}");
+                }
             }
         });
+        Self { handle, orders }
+    }
+
+    fn tell(&self, command: &'static str, payload: Value) {
+        let _ = self.orders.send((command, payload));
     }
 
     pub fn show_video(&self, shown: bool) {
@@ -58,7 +71,7 @@ impl Host {
 
     /// Commands that work with files answer with `value` or fail with a reason.
     async fn ask(&self, command: &str, payload: Value) -> Result<Value, String> {
-        let mut answer: Value = self.0.run_mobile_plugin_async(command, payload).await.map_err(|error| error.to_string())?;
+        let mut answer: Value = self.handle.run_mobile_plugin_async(command, payload).await.map_err(|error| error.to_string())?;
         Ok(answer.get_mut("value").map(Value::take).unwrap_or_default())
     }
 
@@ -109,7 +122,7 @@ impl Host {
 
     /// The new level, 0 to 1.
     pub async fn adjust(&self, kind: &str, change: f64) -> Option<f64> {
-        let answer: Value = self.0.run_mobile_plugin_async("adjust", json!({ "kind": kind, "change": change })).await.ok()?;
+        let answer: Value = self.handle.run_mobile_plugin_async("adjust", json!({ "kind": kind, "change": change })).await.ok()?;
         answer.get("level")?.as_f64()
     }
 
@@ -134,7 +147,7 @@ impl Host {
     }
 
     pub async fn display(&self) -> Display {
-        self.0.run_mobile_plugin_async("display", json!({})).await.unwrap_or_default()
+        self.handle.run_mobile_plugin_async("display", json!({})).await.unwrap_or_default()
     }
 }
 
@@ -142,7 +155,7 @@ pub fn init() -> TauriPlugin<Wry> {
     Builder::new("kinuza-android")
         .setup(|app, api| {
             let handle = api.register_android_plugin("com.lembegor.kinuza.host", "HostPlugin")?;
-            app.manage(Host(handle));
+            app.manage(Host::new(handle));
             Ok(())
         })
         .build()
