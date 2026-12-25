@@ -554,7 +554,8 @@ export default function Settings() {
               value={settings.subtitleFont}
               onChange={(event) => settings.patch({ subtitleFont: event.target.value as SubtitleFont })}
             >
-              {(["sans", "serif", "rounded", "condensed"] as const).map((font) => (
+              {/* Android has no fonts for the other two: they would all look like the first. */}
+              {(isAndroid ? (["sans", "serif"] as const) : (["sans", "serif", "rounded", "condensed"] as const)).map((font) => (
                 <option key={font} value={font}>
                   {t(`settings.subtitles.font.${font}`)}
                 </option>

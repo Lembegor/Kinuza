@@ -3080,7 +3080,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           check.bad = 0;
           if (upscaleLevel !== "off") {
             setUpscaleDropped(true);
-            toast(t(isAndroid ? "player.upscale.dropped.android" : "player.upscale.dropped"), "info", { label: t("player.quality.restore"), run: () => setUpscaleDropped(false) });
+            toast(t("player.upscale.dropped"), "info", { label: t("player.quality.restore"), run: () => setUpscaleDropped(false) });
             return;
           }
           const next = qualitySteps[Math.min(qualitySteps.length - 1, qualitySteps.indexOf(sessionQuality) + 1)];
@@ -3094,7 +3094,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           // A tablet that upscaling has overwhelmed does not even answer in time.
           if (!isAndroid || upscaleLevel === "off") return;
           setUpscaleDropped(true);
-          toast(t("player.upscale.dropped.android"), "info");
+          toast(t("player.upscale.dropped"), "info");
         });
     }, healthCheckMs);
     return () => clearInterval(timer);
@@ -4079,7 +4079,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                     <span>{t(`settings.player.upscale.${level}`)}</span>
                   </button>
                 ))}
-                {settings.animeUpscale !== "off" && upscaleLevel === "off" && <p className="player__menu-note">{upscaleDropped ? t(isAndroid ? "player.upscale.droppedNote.android" : "player.upscale.droppedNote") : t("player.upscale.sharpNote")}</p>}
+                {settings.animeUpscale !== "off" && upscaleLevel === "off" && <p className="player__menu-note">{upscaleDropped ? t("player.upscale.droppedNote") : t("player.upscale.sharpNote")}</p>}
               </>
             )}
             {pickTarget && (

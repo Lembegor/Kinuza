@@ -40,6 +40,10 @@ html.is-android .player__top {
   padding-top: var(--safe-top);
 }
 
+html.is-android .cast-player__top {
+  padding-top: calc(14px + var(--safe-top));
+}
+
 html.is-android .player__bottom {
   padding-bottom: calc(18px + var(--safe-bottom));
 }

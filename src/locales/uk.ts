@@ -2125,8 +2125,6 @@ export const uk: Messages = {
   "player.upscale": "Покращення аніме",
   "player.upscale.dropped": "Комп'ютер не встигав, покращення аніме вимкнено",
   "player.upscale.droppedNote": "Вимкнено на цей перегляд: комп'ютер не встигав.",
-  "player.upscale.dropped.android": "Планшет не встигав, покращення аніме вимкнено",
-  "player.upscale.droppedNote.android": "Вимкнено на цей перегляд: планшет не встигав.",
   "player.upscale.sharpNote": "Відео вже у високій роздільності, нема чого покращувати.",
   "journal.profiles.failed": "Не вдалося перемкнути профіль",
   "profiles.who": "Хто дивиться?",
