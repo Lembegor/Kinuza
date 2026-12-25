@@ -622,6 +622,11 @@ function torrentSubtitleFiles(files: TorrentFile[], videoFileName: string): Torr
   return subtitles.length <= maxTorrentSubtitles ? subtitles : [];
 }
 
+/** Labels end with their key, "Aspect ratio (V)", which means nothing on a tablet. */
+function withoutKey(label: string): string {
+  return isAndroid ? label.replace(/ \([^)]*\)$/, "") : label;
+}
+
 async function setWindowFullscreen(fullscreen: boolean, fallback: HTMLElement | null): Promise<void> {
   if (isAndroid) {
     await backend.deviceFullscreen(fullscreen);
@@ -3073,7 +3078,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           check.bad = 0;
           if (upscaleLevel !== "off") {
             setUpscaleDropped(true);
-            toast(t("player.upscale.dropped"), "info", { label: t("player.quality.restore"), run: () => setUpscaleDropped(false) });
+            toast(t(isAndroid ? "player.upscale.dropped.android" : "player.upscale.dropped"), "info", { label: t("player.quality.restore"), run: () => setUpscaleDropped(false) });
             return;
           }
           const next = qualitySteps[Math.min(qualitySteps.length - 1, qualitySteps.indexOf(sessionQuality) + 1)];
@@ -3083,7 +3088,12 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
             run: () => setSessionQuality(useSettings.getState().videoQuality),
           });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // A tablet that upscaling has overwhelmed does not even answer in time.
+          if (!isAndroid || upscaleLevel === "off") return;
+          setUpscaleDropped(true);
+          toast(t("player.upscale.dropped.android"), "info");
+        });
     }, healthCheckMs);
     return () => clearInterval(timer);
   }, [usingMpv, settings.autoSimplify, playing, buffering, sessionQuality, upscaleLevel]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -4067,7 +4077,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                     <span>{t(`settings.player.upscale.${level}`)}</span>
                   </button>
                 ))}
-                {settings.animeUpscale !== "off" && upscaleLevel === "off" && <p className="player__menu-note">{upscaleDropped ? t("player.upscale.droppedNote") : t("player.upscale.sharpNote")}</p>}
+                {settings.animeUpscale !== "off" && upscaleLevel === "off" && <p className="player__menu-note">{upscaleDropped ? t(isAndroid ? "player.upscale.droppedNote.android" : "player.upscale.droppedNote") : t("player.upscale.sharpNote")}</p>}
               </>
             )}
             {pickTarget && (
@@ -4191,7 +4201,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                 <ZoomIn size={14} />
               </button>
             </div>
-            <h3>{t("player.picture.aspect")}</h3>
+            <h3>{withoutKey(t("player.picture.aspect"))}</h3>
             <div className="player__menu-row player__menu-row--wrap">
               {aspectChoices.map((choice) => (
                 <button key={choice} className={`chip ${aspect === choice ? "is-active" : ""}`} onClick={() => setAspect(choice)}>
@@ -4203,28 +4213,28 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
               <button className="player__menu-item" onClick={() => void takeScreenshot()}>
                 <Camera size={15} />
                 <span>{t("player.screenshot")}</span>
-                <small>P</small>
+                {!isAndroid && <small>P</small>}
               </button>
             )}
             <button className="player__menu-item" onClick={() => setStatsShown((value) => !value)}>
               {statsShown ? <Check size={15} /> : <i />}
               <span>{t("player.stats.title")}</span>
-              <small>D</small>
+              {!isAndroid && <small>D</small>}
             </button>
             {chapters.length > 1 && (
               <div className="player__menu-row">
                 <button className="chip" onClick={() => jumpChapter(-1)}>
-                  {t("player.chapter.previous")}
+                  {withoutKey(t("player.chapter.previous"))}
                 </button>
                 <button className="chip" onClick={() => jumpChapter(1)}>
-                  {t("player.chapter.next")}
+                  {withoutKey(t("player.chapter.next"))}
                 </button>
               </div>
             )}
             <button className="player__menu-item player__menu-item--reset" disabled={zoom === 1 && aspect === "auto" && rate === 1} onClick={resetPicture}>
               <RotateCcw size={15} />
               <span>{t("player.picture.reset")}</span>
-              <small>R</small>
+              {!isAndroid && <small>R</small>}
             </button>
           </div>
         )}

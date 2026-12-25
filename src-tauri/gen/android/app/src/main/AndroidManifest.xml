@@ -9,7 +9,7 @@
         android:theme="@style/Theme.kinuza"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|touchscreen|screenSize|smallestScreenSize|screenLayout|density|layoutDirection|locale|uiMode|colorMode|mcc|mnc"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:label="@string/main_activity_title"
@@ -34,6 +34,14 @@
                 <data android:mimeType="application/x-bittorrent" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".RestartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:process=":restart"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

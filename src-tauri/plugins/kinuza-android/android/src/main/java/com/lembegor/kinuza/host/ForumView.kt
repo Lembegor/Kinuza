@@ -17,6 +17,8 @@ import androidx.core.view.WindowInsetsCompat
  */
 class ForumView(private val activity: Activity, private val parent: ViewGroup) {
     private var page: WebView? = null
+    /** Back should walk the pages the person opened, not the ones Kinuza visited out of sight before. */
+    private var forgetPages = false
 
     val shown: Boolean get() = page?.visibility == View.VISIBLE
 
@@ -31,7 +33,13 @@ class ForumView(private val activity: Activity, private val parent: ViewGroup) {
             it.settings.displayZoomControls = false
             it.setBackgroundColor(Color.WHITE)
             // Links stay here instead of opening a browser.
-            it.webViewClient = WebViewClient()
+            it.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (!forgetPages || url == BLANK) return
+                    forgetPages = false
+                    view.clearHistory()
+                }
+            }
             // Invisible, not gone: a view without a size would lay the page out for a zero-wide screen.
             it.visibility = View.INVISIBLE
             ViewCompat.setOnApplyWindowInsetsListener(it) { view, insets ->
@@ -43,6 +51,7 @@ class ForumView(private val activity: Activity, private val parent: ViewGroup) {
             parent.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             page = it
         }
+        forgetPages = true
         view.loadUrl(address)
     }
 
@@ -71,5 +80,9 @@ class ForumView(private val activity: Activity, private val parent: ViewGroup) {
             it.destroy()
         }
         page = null
+    }
+
+    private companion object {
+        const val BLANK = "about:blank"
     }
 }

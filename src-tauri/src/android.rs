@@ -80,6 +80,7 @@ pub extern "system" fn Java_com_lembegor_kinuza_host_HostPlugin_nativeOpened<'lo
     });
 }
 
+const HELD_FILE_NAME: &str = "waiting-for-wifi.json";
 const DOWNLOADS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
 static WIFI_ONLY: AtomicBool = AtomicBool::new(true);
@@ -88,11 +89,42 @@ pub fn set_wifi_only(on: bool) {
     WIFI_ONLY.store(on, Ordering::Relaxed);
 }
 
+/// What waits for Wi-Fi. It is on disk because the engine keeps these torrents paused, and Android may end Kinuza meanwhile.
+struct Held {
+    file: PathBuf,
+    torrents: Vec<String>,
+}
+
+impl Held {
+    fn load(file: PathBuf) -> Self {
+        let torrents = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        Self { file, torrents }
+    }
+
+    fn add(&mut self, info_hash: &str) {
+        if self.torrents.iter().any(|held| held == info_hash) {
+            return;
+        }
+        self.torrents.push(info_hash.to_owned());
+        let saved = serde_json::to_string(&self.torrents).map_err(std::io::Error::from).and_then(|text| std::fs::write(&self.file, text));
+        if let Err(error) = saved {
+            tracing::warn!("android: could not note what waits for Wi-Fi: {error}");
+        }
+    }
+
+    fn take(&mut self) -> Vec<String> {
+        if !self.torrents.is_empty() {
+            let _ = std::fs::remove_file(&self.file);
+        }
+        std::mem::take(&mut self.torrents)
+    }
+}
+
 /// Keeps the download service in step with the engine, and holds downloads and seeding back while the network is metered.
 /// Watching is never held back: the user asked for that film now.
 pub fn watch_downloads(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut held: Vec<String> = Vec::new();
+        let mut held = Held::load(app.state::<crate::AppState>().data_dir.join(HELD_FILE_NAME));
         loop {
             tokio::time::sleep(DOWNLOADS_EVERY).await;
             let engine = &app.state::<crate::AppState>().engine;
@@ -110,13 +142,13 @@ pub fn watch_downloads(app: AppHandle) {
 
             if metered && WIFI_ONLY.load(Ordering::Relaxed) {
                 for torrent in &running {
-                    if engine.pause(&torrent.info_hash).await.is_ok() && !held.contains(&torrent.info_hash) {
+                    if engine.pause(&torrent.info_hash).await.is_ok() {
                         tracing::info!("android: {} waits for Wi-Fi", &torrent.info_hash[..8]);
-                        held.push(torrent.info_hash.clone());
+                        held.add(&torrent.info_hash);
                     }
                 }
             } else {
-                for info_hash in held.drain(..) {
+                for info_hash in held.take() {
                     let _ = engine.resume(&info_hash).await;
                 }
             }

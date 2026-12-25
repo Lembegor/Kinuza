@@ -2121,6 +2121,8 @@ export const ru = {
   "player.upscale": "Улучшение аниме",
   "player.upscale.dropped": "Компьютер не успевал, улучшение аниме выключено",
   "player.upscale.droppedNote": "Выключено на этот просмотр: компьютер не успевал.",
+  "player.upscale.dropped.android": "Планшет не успевал, улучшение аниме выключено",
+  "player.upscale.droppedNote.android": "Выключено на этот просмотр: планшет не успевал.",
   "player.upscale.sharpNote": "Видео уже в высоком разрешении, улучшать нечего.",
   "journal.profiles.failed": "Не получилось переключить профиль",
   "profiles.who": "Кто смотрит?",

@@ -2122,6 +2122,8 @@ export const en: Messages = {
   "player.upscale": "Anime enhancement",
   "player.upscale.dropped": "The computer couldn't keep up, anime enhancement is off",
   "player.upscale.droppedNote": "Off for this viewing: the computer couldn't keep up.",
+  "player.upscale.dropped.android": "The tablet couldn't keep up, anime enhancement is off",
+  "player.upscale.droppedNote.android": "Off for this viewing: the tablet couldn't keep up.",
   "player.upscale.sharpNote": "The video is already high resolution, nothing to enhance.",
   "journal.profiles.failed": "Could not switch the profile",
   "profiles.who": "Who's watching?",

@@ -67,6 +67,11 @@ html.is-android .home-pick__nav {
   bottom: auto;
 }
 
+/* A tablet's screen is too low for an open menu and the skip button above it. */
+html.is-android .player:has(.player__menu) .player__skips {
+  display: none;
+}
+
 /* Android's picture-in-picture window is all picture; the system draws the buttons. */
 html.is-android .player.is-full.is-mini > :not(.player__surface):not(video):not(.player__subtitle) {
   display: none;
@@ -217,6 +222,37 @@ html.is-android *:not(.trailer) {
 
   .toasts {
     bottom: calc(var(--tabbar-height) + 16px);
+  }
+}
+
+html.is-android .player__menu-row {
+  flex-wrap: wrap;
+}
+
+/* Too narrow for one row of player buttons: the ones for the film's options get a row of their own. */
+@media (hover: none) and (max-width: 900px) {
+  html.is-android .player__controls {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 0;
+  }
+
+  html.is-android .player__time {
+    margin-right: 10px;
+    white-space: nowrap;
+  }
+
+  html.is-android .player__spacer {
+    flex-basis: 100%;
+  }
+
+  html.is-android .player__menu {
+    bottom: 124px;
+    max-height: min(60vh, 460px, calc(var(--player-height, 100vh) - 150px));
+  }
+
+  html.is-android .player__skips {
+    bottom: 168px;
   }
 }
 

@@ -349,6 +349,9 @@ async fn build_state(app: &tauri::AppHandle) -> anyhow::Result<AppState> {
         .join(DOWNLOAD_FOLDER_NAME);
 
     logging::start(&data_dir, &app.package_info().version.to_string());
+    // Android ends the app without telling it, so what an exit would clear is cleared here.
+    #[cfg(target_os = "android")]
+    mpv::clear_subtitle_files(&data_dir);
     machine::raise_open_files();
     machine::describe_in_background();
     let updated_from = store::snapshot_on_version_change(&data_dir, &app.package_info().version.to_string());
