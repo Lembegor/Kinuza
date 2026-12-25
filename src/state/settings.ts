@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { backend } from "../lib/backend";
-import { isLinux } from "../lib/platform";
+import { isAndroid, isLinux } from "../lib/platform";
 import { t } from "../lib/i18n";
 import { report } from "../lib/journal";
 import type { AppLanguage } from "../lib/languages";
@@ -58,6 +58,7 @@ export interface Settings {
   maxActiveDownloads: number;
   seedRatio: number;
   uploadByDefault: boolean;
+  wifiOnly: boolean;
   cacheLimitGb: number;
   autoDeleteWatched: boolean;
   closeToTray: boolean;
@@ -92,7 +93,7 @@ const defaults: Settings = {
   muted: false,
   subtitleScale: 1,
   autoNextEpisode: true,
-  playerPlacement: "page",
+  playerPlacement: isAndroid ? "window" : "page",
   autoPick: true,
   stillWatching: false,
   soundSegments: true,
@@ -112,6 +113,7 @@ const defaults: Settings = {
   maxActiveDownloads: 0,
   seedRatio: 0,
   uploadByDefault: true,
+  wifiOnly: true,
   cacheLimitGb: 10,
   autoDeleteWatched: false,
   closeToTray: !isLinux,
@@ -123,7 +125,7 @@ const defaults: Settings = {
   subtitleColor: "white",
   subtitleBackground: "outline",
   subtitlePosition: 0,
-  videoQuality: "high",
+  videoQuality: isAndroid ? "balanced" : "high",
   animeUpscale: "off",
   autoSimplify: true,
   spoilerDescriptions: "blur",
@@ -150,9 +152,10 @@ function upgrade(stored: Partial<Settings>): Partial<Settings> {
 }
 
 const bytesPerKilobyte = 1024;
-const policyKeys = ["downloadLimit", "uploadLimit", "maxActiveDownloads", "seedRatio", "cacheLimitGb", "uploadByDefault"] as const;
+const policyKeys = ["downloadLimit", "uploadLimit", "maxActiveDownloads", "seedRatio", "cacheLimitGb", "uploadByDefault", "wifiOnly"] as const;
 
 function applyDownloadPolicy(settings: Settings): void {
+  if (isAndroid) void backend.deviceWifiOnly(settings.wifiOnly).catch((error) => report("downloads", "journal.settings.policy", error));
   backend
     .setDownloadPolicy({
       downloadLimit: settings.downloadLimit * bytesPerKilobyte,
@@ -190,6 +193,7 @@ export const machineKeys = [
   "maxActiveDownloads",
   "seedRatio",
   "uploadByDefault",
+  "wifiOnly",
   "cacheLimitGb",
   "handleLinks",
   "linksPrompted",

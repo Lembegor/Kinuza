@@ -9,6 +9,7 @@ import { CatalogError, typeLabel } from "./Cards";
 import { LanguagePicker } from "./LanguagePicker";
 import { OnboardingImport } from "./OnboardingImport";
 import { WindowButtons } from "./Shell";
+import { isAndroid } from "../lib/platform";
 
 type Step = "language" | "picks" | "howTo";
 
@@ -234,7 +235,7 @@ function PicksStep({
           <input
             ref={searchRef}
             value={text}
-            autoFocus
+            autoFocus={!isAndroid}
             placeholder={t("onboarding.picks.search")}
             spellCheck={false}
             onChange={(event) => setText(event.target.value)}

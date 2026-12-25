@@ -1,13 +1,17 @@
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, unused_imports, unused_variables))]
+#![cfg_attr(not(any(windows, target_os = "macos", target_os = "android")), allow(dead_code, unused_imports, unused_variables))]
 
 //! The mpv player as every platform sees it: the commands the interface calls, the whitelists that guard them and
 //! mpv's JSON IPC protocol. How mpv runs and where it draws lives in the platform modules.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "android")]
+use android as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(windows)]
@@ -186,7 +190,7 @@ const OBSERVED: &[&str] = &[
     "speed",
 ];
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod platform {
     use std::path::Path;
 
@@ -714,6 +718,8 @@ pub fn screenshot_path(app: &AppHandle, label: &str, extension: &str) -> Result<
 pub async fn mpv_screenshot(app: AppHandle, state: State<'_, AppState>, mpv: State<'_, MpvState>, label: String) -> Result<String, String> {
     let path = screenshot_path(&app, &label, "png")?;
     send(&app, &mpv, &state.data_dir, json!(["screenshot-to-file", path.to_string_lossy(), "video"])).await?;
+    #[cfg(target_os = "android")]
+    crate::device::host(&app).save_to_gallery(&path.to_string_lossy()).await?;
     Ok(path.to_string_lossy().into_owned())
 }
 

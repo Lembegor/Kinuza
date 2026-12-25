@@ -14,11 +14,15 @@ import "./styles/social.css";
 import "./styles/party.css";
 import "./styles/cast.css";
 import "./styles/achievements.css";
+import "./styles/touch.css";
 import App from "./App";
 import { retryFailedImages } from "./lib/imageRetry";
 import { backend } from "./lib/backend";
 import { mpv } from "./lib/mpv";
+import { listenForBack } from "./lib/backButton";
 import { guardAppClose } from "./lib/lifecycle";
+import { isAndroid } from "./lib/platform";
+import { listenForHold } from "./lib/touchHold";
 import { startWatchedCleanup } from "./state/cleanup";
 import { flushActivity } from "./state/activity";
 import { flushLibrary } from "./state/library";
@@ -38,6 +42,9 @@ window.addEventListener("blur", () => void backend.appLog("ui: window lost focus
 window.addEventListener("focus", () => void backend.appLog("ui: window got focus"));
 
 retryFailedImages();
+listenForBack();
+listenForHold();
+document.documentElement.classList.toggle("is-android", isAndroid);
 if (mpv.supported) void mpv.quit().catch(() => undefined);
 if (!import.meta.env.DEV) {
   window.addEventListener(

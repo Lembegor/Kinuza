@@ -1,4 +1,4 @@
-import { isDesktop } from "./backend";
+import { backend, isAndroid, isDesktop } from "./backend";
 
 const miniWidth = 480;
 const miniHeight = 270;
@@ -14,8 +14,12 @@ interface SavedWindow {
 
 let saved: SavedWindow | null = null;
 
-export async function setMiniWindow(mini: boolean): Promise<void> {
+export async function setMiniWindow(mini: boolean, width = 16, height = 9): Promise<void> {
   if (!isDesktop) return;
+  if (isAndroid) {
+    if (mini) await backend.deviceMini(true, width, height);
+    return;
+  }
   const { getCurrentWindow, currentMonitor, LogicalSize, PhysicalSize, PhysicalPosition } = await import("@tauri-apps/api/window");
   const appWindow = getCurrentWindow();
 

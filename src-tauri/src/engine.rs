@@ -111,7 +111,11 @@ const NETWORK_FILE_NAME: &str = "network.json";
 const LISTEN_PORT_FIRST: u16 = 20000;
 const LISTEN_PORT_SPAN: u16 = 40000;
 const LISTEN_PORT_ATTEMPTS: usize = 8;
+#[cfg(not(target_os = "android"))]
 const PEER_LIMIT: usize = 200;
+// Every connection keeps the radio and a small processor awake.
+#[cfg(target_os = "android")]
+const PEER_LIMIT: usize = 80;
 const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const PEER_REQUEST_WINDOW: usize = 32;
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1404,6 +1408,16 @@ impl Engine {
             });
         }
         list
+    }
+
+    /// What downloads or seeds by itself: not the stream cache, and nothing a player reads right now.
+    #[cfg(target_os = "android")]
+    pub fn background_torrents(&self) -> Vec<TorrentView> {
+        self.list()
+            .into_iter()
+            .filter(|torrent| torrent.state == "live")
+            .filter(|torrent| !Path::new(&torrent.output_folder).starts_with(&self.cache_dir) && !self.is_playing(&torrent.info_hash))
+            .collect()
     }
 
     pub async fn pause(&self, info_hash: &str) -> Result<()> {

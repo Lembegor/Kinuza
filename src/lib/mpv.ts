@@ -1,5 +1,5 @@
 import type { AnimeUpscale, AudioMode } from "../state/settings";
-import { isMac, isWindows } from "./platform";
+import { isAndroid, isMac, isWindows } from "./platform";
 
 export interface MpvStatus {
   installed: boolean;
@@ -42,7 +42,7 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 }
 
 export const mpv = {
-  supported: isWindows || isMac,
+  supported: isWindows || isMac || isAndroid,
   // macOS draws through libmpv's render API with audio-timed video, where interpolation does nothing.
   smoothMotion: isWindows,
   status: () => invoke<MpvStatus>("mpv_status"),

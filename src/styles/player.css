@@ -1734,3 +1734,54 @@ html.is-mpv-picture.is-player-inline .player-punch {
   border-color: rgba(205, 160, 255, 0.45);
   color: rgba(225, 200, 255, 0.95);
 }
+
+.player__scrub {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 14px 22px;
+  border-radius: 18px;
+  background: rgba(8, 8, 11, 0.82);
+  color: #fff;
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.player__scrub span {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.player__scrub .seek__preview {
+  position: static;
+  width: 240px;
+  margin-bottom: 8px;
+}
+
+.player.is-full .player__surface {
+  touch-action: none;
+}
+
+@media (pointer: coarse) {
+  .player__button {
+    min-width: 48px;
+    height: 48px;
+  }
+
+  .player__menu-item,
+  .player__place-button {
+    min-height: 48px;
+    min-width: 48px;
+  }
+
+  /* The volume belongs to the tablet's buttons and the swipe; nothing hovers here to open the slider. */
+  .player__volume input {
+    display: none;
+  }
+}

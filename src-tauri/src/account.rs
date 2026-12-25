@@ -324,6 +324,7 @@ async fn wait_for_code(listener: tokio::net::TcpListener, expected_state: &str) 
 
 fn focus(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(not(target_os = "android"))]
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

@@ -14,7 +14,7 @@ import { PageStack } from "./components/PageStack";
 import { WhatsNew } from "./components/WhatsNew";
 import { Player } from "./components/Player";
 import { Sidebar, Titlebar } from "./components/Shell";
-import { backend, describeError, getAppInfo, isDesktop, onLaunchRequest, type LaunchRequest } from "./lib/backend";
+import { backend, describeError, getAppInfo, isAndroid, isDesktop, onLaunchRequest, type LaunchRequest } from "./lib/backend";
 import { t, useT } from "./lib/i18n";
 import { report } from "./lib/journal";
 import { applyAppearance } from "./lib/appearance";
@@ -83,7 +83,7 @@ function useTorrentDrop(): boolean {
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    if (!isDesktop) return;
+    if (!isDesktop || isAndroid) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
 
@@ -170,7 +170,7 @@ async function enableLinkHandling(): Promise<void> {
 
 function useLinkHandling(ready: boolean): void {
   useEffect(() => {
-    if (!ready || !isDesktop) return;
+    if (!ready || !isDesktop || isAndroid) return;
     const { handleLinks, linksPrompted, patch } = useSettings.getState();
     if (handleLinks) {
       void backend.setAssociations(true).catch((error) => report("system", "journal.associations.failed", error));

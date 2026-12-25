@@ -324,9 +324,16 @@ pub fn torrent_file_map(state: State<'_, AppState>, info_hash: String, file_inde
     state.engine.file_pieces(&info_hash, file_index).map(|pieces| pieces.buckets(buckets)).map_err(to_message)
 }
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn take_launch_request(state: State<'_, AppState>) -> Option<LaunchRequest> {
     state.pending_launch.lock().ok()?.take()
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn take_launch_request(app: tauri::AppHandle) -> Result<Option<LaunchRequest>, String> {
+    Ok(crate::android::take_launch(&app).await)
 }
 
 #[tauri::command]

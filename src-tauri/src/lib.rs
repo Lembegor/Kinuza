@@ -1,13 +1,19 @@
 #[cfg(windows)]
 mod associations;
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+#[path = "associations_android.rs"]
+mod associations;
+#[cfg(not(any(windows, target_os = "android")))]
 #[path = "associations_linux.rs"]
 mod associations;
 mod account;
+#[cfg(target_os = "android")]
+mod android;
 mod cast;
 mod activity;
 mod catalog;
 mod commands;
+mod device;
 mod engine;
 mod external_player;
 mod ffmpeg;
@@ -15,12 +21,18 @@ mod fingerprint;
 mod gateway;
 mod children;
 mod files;
+#[cfg(target_os = "android")]
+mod forum_page;
 mod host;
 mod share_links;
 mod imdb;
 mod launch;
 mod logging;
 mod machine;
+#[cfg(not(target_os = "android"))]
+mod media_keys;
+#[cfg(target_os = "android")]
+#[path = "media_keys_android.rs"]
 mod media_keys;
 mod metadata;
 mod mpv;
@@ -33,6 +45,10 @@ mod storage;
 mod store;
 mod taste;
 mod trackers;
+#[cfg(not(target_os = "android"))]
+mod tray;
+#[cfg(target_os = "android")]
+#[path = "tray_android.rs"]
 mod tray;
 
 use std::{
@@ -41,7 +57,9 @@ use std::{
 };
 use tokio::sync::Mutex as TokioMutex;
 
-use tauri::{Emitter, Manager};
+#[cfg(not(target_os = "android"))]
+use tauri::Emitter;
+use tauri::Manager;
 
 use engine::Engine;
 
@@ -67,11 +85,17 @@ fn prepare_linux_webview() {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     prepare_linux_webview();
     storage::clear_pending_web_cache();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "android"))]
+    let builder = desktop_plugins(builder);
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_kinuza_android::init());
+    builder
         .manage(TokioMutex::new(rutracker::RutrackerState::new()))
         .manage(imdb::ImdbState::default())
         .manage(ffmpeg::FfmpegState::default())
@@ -81,22 +105,16 @@ pub fn run() {
         .manage(media_keys::MediaKeys::default())
         .manage(catalog::CatalogState::default())
         .manage(cast::CastState::default())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-            if let Some(request) = launch::from_args(args) {
-                let _ = app.emit(launch::LAUNCH_EVENT, request);
-            }
-        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                android::prepare_folders(app.handle())?;
+                android::init()?;
+            }
             let state = match tauri::async_runtime::block_on(build_state(app.handle())) {
                 Ok(state) => state,
                 Err(error) => {
@@ -107,12 +125,19 @@ pub fn run() {
             };
             app.manage(state);
             catalog::start(app.handle().clone());
+            #[cfg(target_os = "android")]
+            android::watch_downloads(app.handle().clone());
             machine::watch_window_thread(app.handle().clone());
             std::thread::spawn(share_links::register);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            device::device_adjust,
+            device::device_fullscreen,
+            device::device_mini,
+            device::device_storages,
+            device::device_wifi_only,
             commands::torrent_inspect,
             commands::torrent_add,
             commands::torrent_list,
@@ -264,6 +289,23 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// The single-instance plugin has to come first, before anything a second launch would start again.
+#[cfg(not(target_os = "android"))]
+fn desktop_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            if let Some(request) = launch::from_args(args) {
+                let _ = app.emit(launch::LAUNCH_EVENT, request);
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
 }
 
 #[cfg(windows)]

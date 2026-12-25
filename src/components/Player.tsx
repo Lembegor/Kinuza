@@ -89,11 +89,12 @@ import { useMpvMode, useMpvVideo, type MediaHandlers } from "./useMpvVideo";
 import { useAudioEffects } from "./player/audioEffects";
 import { useMediaSession } from "./player/mediaSession";
 import { StatsPanel } from "./player/StatsPanel";
-import { isLinux, isMac } from "../lib/platform";
+import { isAndroid, isLinux, isMac } from "../lib/platform";
 import { recordActivity, titleOf } from "../state/activity";
 import { warmFile } from "../state/warmup";
 import { placementFor, usePlayerPlacement, type Placement } from "../state/playerPlacement";
 import { usePlayerHost } from "./player/usePlayerHost";
+import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
 import { cutName, pictureBadge, pictureMarks, releaseCut, sourceName, voiceGroups } from "../lib/releaseNames";
 import type { ReleaseVoice } from "../lib/trackNames";
@@ -617,6 +618,10 @@ function torrentSubtitleFiles(files: TorrentFile[], videoFileName: string): Torr
 }
 
 async function setWindowFullscreen(fullscreen: boolean, fallback: HTMLElement | null): Promise<void> {
+  if (isAndroid) {
+    await backend.deviceFullscreen(fullscreen);
+    return;
+  }
   if (isDesktop) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().setFullscreen(fullscreen);
@@ -1945,7 +1950,13 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   useEffect(() => {
     miniWindowKept = mini;
   }, [mini]);
+  const pictureShape = useRef<[number, number]>([16, 9]);
   const toggleMini = useCallback(() => {
+    // On Android the system draws the small window and says when it opens and closes (MainActivity.kt).
+    if (isAndroid) {
+      void setMiniWindow(true, ...pictureShape.current).catch(() => undefined);
+      return;
+    }
     if (onPage) usePlayerPlacement.getState().setExpanded(!mini);
     if (!mini) {
       setFullscreen(false);
@@ -2077,10 +2088,97 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     return () => document.removeEventListener("pointerdown", closeOutside, true);
   }, [menu]);
   const clickPicture = () => {
+    if (touchControls.echoes()) return;
     if (performance.now() - menuClosedAt.current < menuCloseClickMs) return;
     if (placement === "docked") onReturn();
     else togglePlay();
   };
+
+  useEffect(() => {
+    const [width, height] = resolution.split("×").map(Number);
+    if (width > 0 && height > 0) pictureShape.current = [width, height];
+  }, [resolution]);
+  useEffect(() => {
+    if (!isAndroid) return;
+    const onMini = (event: Event) => {
+      setMenu(null);
+      setMini((event as CustomEvent<boolean>).detail);
+    };
+    window.addEventListener("kinuza-mini", onMini);
+    return () => window.removeEventListener("kinuza-mini", onMini);
+  }, []);
+  useEffect(() => {
+    if (!isAndroid || placement !== "full") return;
+    void backend.deviceFullscreen(true).catch(() => undefined);
+    return () => void backend.deviceFullscreen(false).catch(() => undefined);
+  }, [placement]);
+
+  const [scrubbing, setScrubbing] = useState<{ time: number; from: number } | null>(null);
+  const levelChange = useRef({ brightness: 0, volume: 0, busy: false });
+  const adjustLevel = (kind: "brightness" | "volume", change: number) => {
+    const level = levelChange.current;
+    level[kind] += change;
+    if (level.busy) return;
+    const step = level[kind];
+    level[kind] = 0;
+    level.busy = true;
+    void backend
+      .deviceAdjust(kind, step)
+      .then((value) => {
+        if (value === null) return;
+        const percent = Math.round(value * 100);
+        showHint(kind === "volume" ? t("player.hint.volume", { percent }) : t("player.hint.brightness", { percent }));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        level.busy = false;
+      });
+  };
+  const touchControls = useTouchControls({
+    toggleControls: () => {
+      attended();
+      if (placement === "docked") onReturn();
+      else if (menu !== null) setMenu(null);
+      else if (controlsVisible) {
+        clearTimeout(hideTimer.current);
+        setControlsVisible(false);
+      } else wakeControls();
+    },
+    togglePlay,
+    seekBy: (direction) => seekBy(direction * seekStepSeconds),
+    holdSpeed: (on) => {
+      const hold = holdSpeed.current;
+      const video = videoRef.current;
+      if (!on) {
+        if (hold.active && video) video.playbackRate = hold.rate;
+        hold.active = false;
+        return false;
+      }
+      if (!video || video.paused || partyRef.current?.active) return false;
+      hold.active = true;
+      hold.rate = video.playbackRate;
+      video.playbackRate = holdSpeedRate;
+      showHint(t("player.hint.holdSpeed", { rate: holdSpeedRate }));
+      return true;
+    },
+    scrubFrom: () => (Number.isFinite(filmLength()) && filmLength() > 0 ? { time: filmTime(), duration: filmLength() } : null),
+    scrub: (time, from) => setScrubbing({ time, from }),
+    scrubEnd: (time) => {
+      setScrubbing(null);
+      if (time !== null) seekTo(time);
+    },
+    adjust: adjustLevel,
+    fill: (on) => {
+      const [width, height] = resolution.split("×").map(Number);
+      const area = rootRef.current?.getBoundingClientRect();
+      if (!area || !(width > 0) || !(height > 0)) return;
+      const picture = width / height;
+      const screen = area.width / area.height;
+      const next = on ? Math.min(zoomMax, Math.max(picture / screen, screen / picture)) : 1;
+      setZoom(next);
+      showHint(t(on ? "player.hint.fill" : "player.hint.fit"));
+    },
+  });
 
   const controlsShown = controlsVisible || !playing || menu !== null || failed;
   const skipKey = skippable ? `${skippable.kind}:${skippable.start}` : null;
@@ -2161,7 +2259,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         if (!blob) throw new Error("screenshot_invalid");
         path = await backend.saveScreenshot(new Uint8Array(await blob.arrayBuffer()), shotLabel());
       }
-      toast(t("player.screenshot.saved"), "success", {
+      toast(t("player.screenshot.saved"), "success", isAndroid ? undefined : {
         label: t("player.screenshot.show"),
         run: () => void import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(path)),
       });
@@ -2272,7 +2370,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           else if (statsShown) setStatsShown(false);
           else if (onlinePanel) setOnlinePanel(false);
           else if (menu) setMenu(null);
-          else if (fullscreen) toggleFullscreen();
+          else if (fullscreen && !isAndroid) toggleFullscreen();
           else if (placement !== "full") return;
           else if (onPage) usePlayerPlacement.getState().setExpanded(false);
           else close();
@@ -3370,8 +3468,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     <div
       ref={rootRef}
       className={`player is-${placement} ${controlsShown ? "" : "is-idle"} ${mini || placement === "docked" ? "is-mini" : ""}`}
-      onMouseMove={wakeControls}
+      onMouseMove={() => {
+        if (!touchControls.echoes()) wakeControls();
+      }}
       onMouseDown={() => {
+        if (touchControls.echoes()) return;
         attended();
         wakeControls();
       }}
@@ -3382,7 +3483,16 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         hovered.current = false;
       }}
     >
-      {usingMpv && <div className="player__surface" onClick={clickPicture} onDoubleClick={toggleFullscreen} />}
+      {usingMpv && (
+        <div
+          className="player__surface"
+          onClick={clickPicture}
+          onDoubleClick={() => {
+            if (!touchControls.echoes()) toggleFullscreen();
+          }}
+          {...touchControls.handlers}
+        />
+      )}
 
       {url && mpvChoice.mode === "unavailable" && (
         <video
@@ -3581,6 +3691,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           </div>
         ) : null}
       </div>
+
+      {scrubbing && (
+        <div className="player__scrub">
+          {thumbnail && <SeekPreview time={Math.round(scrubbing.time)} thumbnail={thumbnail} />}
+          <strong>{formatClock(scrubbing.time)}</strong>
+          <span>
+            {scrubbing.time >= scrubbing.from ? "+" : "−"}
+            {formatClock(Math.abs(scrubbing.time - scrubbing.from))}
+          </span>
+        </div>
+      )}
 
       {hint && (
         <div className="player__hint" key={hint.id}>

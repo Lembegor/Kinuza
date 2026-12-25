@@ -1,0 +1,226 @@
+/* Loaded last: what changes for fingers and for Android's system bars. The insets are zero in a desktop window. */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+html.is-android {
+  --titlebar-height: calc(56px + var(--safe-top));
+  /* Wide enough for the longest label with the larger text many people set on tablets. */
+  --sidebar-width: calc(116px + var(--safe-left));
+}
+
+html.is-android .titlebar {
+  padding-top: var(--safe-top);
+  padding-right: calc(16px + var(--safe-right));
+}
+
+html.is-android .sidebar {
+  padding-left: calc(8px + var(--safe-left));
+  padding-bottom: calc(14px + var(--safe-bottom));
+}
+
+html.is-android .content {
+  padding-right: var(--safe-right);
+}
+
+html.is-android .page-scroller {
+  padding-bottom: var(--safe-bottom);
+  scrollbar-gutter: auto;
+}
+
+html.is-android ::-webkit-scrollbar {
+  display: none;
+}
+
+html.is-android .player__top {
+  padding-top: var(--safe-top);
+}
+
+html.is-android .player__bottom {
+  padding-bottom: calc(18px + var(--safe-bottom));
+}
+
+html.is-android .search-box kbd,
+html.is-android .titlebar__history {
+  display: none;
+}
+
+/* Larger text needs a taller banner, and the thumbnails would lie on its buttons. */
+html.is-android .home-pick {
+  --pick-height: clamp(380px, 54vh, 460px);
+}
+
+html.is-android .home-pick__thumbs {
+  display: none;
+}
+
+html.is-android .home-pick__count {
+  display: inline;
+}
+
+html.is-android .home-pick__nav {
+  top: 18px;
+  bottom: auto;
+}
+
+/* Android's picture-in-picture window is all picture; the system draws the buttons. */
+html.is-android .player.is-full.is-mini > :not(.player__surface):not(video):not(.player__subtitle) {
+  display: none;
+}
+
+/* A blur over a moving page costs a tablet more frames than it is worth. */
+html.is-android *:not(.trailer) {
+  backdrop-filter: none !important;
+}
+
+@media (hover: none) {
+  .icon-button,
+  .round-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .button,
+  .chip,
+  .search-box {
+    min-height: 44px;
+  }
+
+  /* A tap leaves :hover behind, so nothing may stay lifted after it. */
+  .poster-card:hover .poster-card__art,
+  .poster-card:hover .poster-actions,
+  .poster-slot:hover .poster-slot__dismiss {
+    transform: none;
+  }
+
+  /* Hidden buttons must not catch taps meant for the card: a long press shows them (lib/touchHold.ts). */
+  .poster-card:not(.is-held) .poster-actions:not(.is-open),
+  .poster-slot:not(:has(.is-held)):not(.is-asking) .poster-slot__dismiss {
+    visibility: hidden;
+  }
+
+  .poster-card.is-held .poster-actions,
+  .poster-slot:has(.is-held) .poster-slot__dismiss {
+    opacity: 1;
+  }
+
+  .poster-card.is-held .poster-card__art {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.5);
+  }
+
+  .poster-actions__bar button {
+    min-width: 40px;
+    height: 44px;
+  }
+
+  .poster-actions__rating button {
+    width: 34px;
+    height: 38px;
+  }
+
+  /* These have no other way in, so they stay in sight. */
+  .row-menu__button,
+  .continue-card__info,
+  .episode__find,
+  .episode__play,
+  .dl-row__grip,
+  .dl-tile__play,
+  .friend-row__remove,
+  .home-custom__steps,
+  .player:not(.is-idle) .player__place {
+    opacity: 1;
+  }
+
+  .dl-tile__play {
+    transform: none;
+  }
+
+  /* Rows scroll under the finger. */
+  .row__arrows {
+    display: none;
+  }
+
+  .seek {
+    height: 40px;
+  }
+
+  .seek__track,
+  .seek:hover .seek__track {
+    height: 6px;
+  }
+
+  .seek__thumb {
+    opacity: 1;
+  }
+}
+
+/* Upright tablets and half of a split screen: the menu moves under the thumbs. */
+@media (hover: none) and (max-width: 860px) {
+  html.is-android {
+    --sidebar-width: 0px;
+    --page-gutter: 20px;
+    --tabbar-height: calc(64px + var(--safe-bottom));
+  }
+
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--titlebar-height) minmax(0, 1fr) var(--tabbar-height);
+  }
+
+  .sidebar {
+    grid-row: 3;
+    flex-direction: row;
+    justify-content: space-around;
+    gap: 0;
+    padding: 4px 8px var(--safe-bottom) !important;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .sidebar__link {
+    flex: 1;
+    justify-content: center;
+    padding: 6px 2px;
+    font-size: 11px;
+  }
+
+  .sidebar__gap {
+    display: none;
+  }
+
+  .content {
+    grid-row: 2;
+  }
+
+  .page-scroller {
+    padding-bottom: 0 !important;
+  }
+
+  .titlebar__brand {
+    width: auto;
+    font-size: 0;
+    gap: 0;
+  }
+
+  .search-box {
+    flex: 1;
+    width: auto;
+  }
+
+  .titlebar__spacer {
+    display: none;
+  }
+
+  .toasts {
+    bottom: calc(var(--tabbar-height) + 16px);
+  }
+}
+
+/* No Android app can open Kinuza's private folder, so nothing offers to. */
+html.is-android [data-opens-folder] {
+  display: none;
+}

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ChangelogLine } from "../changelog";
-import { backend, getAppInfo, isDesktop } from "../lib/backend";
+import { backend, getAppInfo, isAndroid, isDesktop } from "../lib/backend";
 import { isAppLanguage, type AppLanguage } from "../lib/languages";
 import { report } from "../lib/journal";
 import { runBeforeClose } from "../lib/lifecycle";
@@ -83,7 +83,8 @@ export const useUpdater = create<UpdaterState>((set, get) => ({
   dismissed: false,
 
   async check() {
-    if (!isDesktop || get().status === "checking" || get().status === "downloading") return;
+    // Android builds are installed by hand until they have an update channel of their own.
+    if (!isDesktop || isAndroid || get().status === "checking" || get().status === "downloading") return;
     set({ status: "checking" });
     try {
       const { check } = await import("@tauri-apps/plugin-updater");

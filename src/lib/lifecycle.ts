@@ -1,4 +1,4 @@
-import { isDesktop } from "./backend";
+import { isAndroid, isDesktop } from "./backend";
 import { report } from "./journal";
 
 type Task = () => void | Promise<void>;
@@ -29,6 +29,13 @@ async function runTasks(finish: Task): Promise<void> {
 
 export async function guardAppClose(finish: Task, staysInTray: () => boolean): Promise<void> {
   if (!isDesktop) return;
+  if (isAndroid) {
+    // Android ends a hidden app without a word, so leaving the screen is the last safe moment to save.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") void runTasks(finish);
+    });
+    return;
+  }
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const { listen } = await import("@tauri-apps/api/event");
   const appWindow = getCurrentWindow();

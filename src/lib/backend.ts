@@ -1,7 +1,7 @@
 import { t, type MessageKey } from "./i18n";
 import { isDesktop, isMac } from "./platform";
 
-export { isDesktop, isLinux, isWindows } from "./platform";
+export { isAndroid, isDesktop, isLinux, isWindows } from "./platform";
 
 export interface TorrentFile {
   index: number;
@@ -523,6 +523,11 @@ export const backend = {
   mediaSessionStop: () => call<void>("media_session_stop"),
   downloadOnlineSubtitle: (apiKey: string, fileId: number) =>
     call<ArrayBuffer>("online_subtitles_download", { apiKey, fileId }),
+  deviceAdjust: (kind: "brightness" | "volume", change: number) => call<number | null>("device_adjust", { kind, change }),
+  deviceWifiOnly: (on: boolean) => call<void>("device_wifi_only", { on }),
+  deviceStorages: () => call<{ path: string; removable: boolean }[]>("device_storages"),
+  deviceMini: (on: boolean, width: number, height: number) => call<void>("device_mini", { on, width, height }),
+  deviceFullscreen: (on: boolean) => call<void>("device_fullscreen", { on }),
   configureTray: (enabled: boolean, labels: { open: string; quit: string; tooltip: string }) =>
     call<void>("tray_configure", { enabled, labels }),
   writeTextFile: (path: string, contents: string) => call<void>("write_text_file", { path, contents }),

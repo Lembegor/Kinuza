@@ -6,7 +6,7 @@ import type { Dismissal } from "../lib/account";
 import { useCardTitle } from "../lib/catalog";
 import { t, useT } from "../lib/i18n";
 import { cachedCatalog } from "../lib/persistentCache";
-import { hasApiKey, imageUrl, tmdb, type MediaItem } from "../lib/tmdb";
+import { cardPosterSize, hasApiKey, imageUrl, tmdb, type MediaItem } from "../lib/tmdb";
 import { maxRating, titleKey, unitKey, useLibrary, type TitleRef, type WatchStatus } from "../state/library";
 import { TrackBadge } from "./TrackControls";
 import { applyRating, applyStatus } from "../state/titleStatus";
@@ -122,7 +122,7 @@ export type DismissDetail = Pick<Dismissal, "reason" | "personId" | "personName"
 
 export function PosterCard({ item }: { item: CardItem }) {
   const navigate = useNavigate();
-  const poster = imageUrl(item.poster, "w342");
+  const poster = imageUrl(item.poster, cardPosterSize);
   const title = useCardTitle(item.type, item.id, item.title);
   return (
     <div className="poster-card">

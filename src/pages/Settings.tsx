@@ -5,7 +5,7 @@ import { HotkeyList } from "../components/HotkeyList";
 import { ImportSetting } from "../components/ImportSetting";
 import { TrackerAccount } from "../components/TrackerAccount";
 import { LanguageSelect } from "../components/LanguagePicker";
-import { backend, describeError, getAppInfo, isDesktop, isLinux } from "../lib/backend";
+import { backend, describeError, getAppInfo, isAndroid, isDesktop, isLinux } from "../lib/backend";
 import { mpv } from "../lib/mpv";
 import { accountDataVersion, describeAccountData, parseAccountData, type AccountData } from "../lib/account";
 import { formatBytes } from "../lib/format";
@@ -285,6 +285,7 @@ export default function Settings() {
   const updater = useUpdater();
   const info = useAsync(getAppInfo, []);
   const [keyDraft, setKeyDraft] = useState(settings.tmdbKey);
+  const storages = useAsync(() => (isAndroid ? backend.deviceStorages() : Promise.resolve([])), []);
   const associations = useAsync(backend.associationStatus, [settings.handleLinks]);
   const updateLabel = updateLabels[updater.status];
 
@@ -679,21 +680,46 @@ export default function Settings() {
         <div className="setting">
           <div>
             <strong>{t("settings.downloads.folder")}</strong>
-            <p>{settings.downloadDir || info.data?.defaultDownloadDir || "…"}</p>
-            <p>{t("settings.downloads.note")}</p>
+            {!isAndroid && <p>{settings.downloadDir || info.data?.defaultDownloadDir || "…"}</p>}
+            <p>{t(isAndroid ? "settings.downloads.note.android" : "settings.downloads.note")}</p>
           </div>
           <div className="setting__actions">
-            {settings.downloadDir && (
+            {isAndroid && (
+              <select
+                className="select"
+                aria-label={t("settings.downloads.folder")}
+                value={settings.downloadDir}
+                onChange={(event) => settings.patch({ downloadDir: event.target.value })}
+              >
+                {(storages.data ?? [{ path: "", removable: false }]).map((storage) => (
+                  <option key={storage.path} value={storage.removable ? storage.path : ""}>
+                    {t(storage.removable ? "settings.downloads.card" : "settings.downloads.internal")}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!isAndroid && settings.downloadDir && (
               <button className="button" onClick={() => settings.patch({ downloadDir: "" })}>
                 {t("settings.reset")}
               </button>
             )}
-            <button className="button" onClick={() => void chooseFolder()}>
-              <FolderOpen size={16} />
-              {t("settings.choose")}
-            </button>
+            {!isAndroid && (
+              <button className="button" onClick={() => void chooseFolder()}>
+                <FolderOpen size={16} />
+                {t("settings.choose")}
+              </button>
+            )}
           </div>
         </div>
+        {isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.downloads.wifi")}</strong>
+              <p>{t("settings.downloads.wifi.note")}</p>
+            </div>
+            <Toggle label={t("settings.downloads.wifi")} checked={settings.wifiOnly} onChange={(value) => settings.patch({ wifiOnly: value })} />
+          </div>
+        )}
         <div className="setting setting--storage">
           <div className="setting__wide">
             <div className="setting__wide-head">
@@ -808,20 +834,24 @@ export default function Settings() {
           </div>
           <Toggle label={t("settings.notifyEpisodes")} checked={settings.notifyEpisodes} onChange={(value) => settings.patch({ notifyEpisodes: value })} />
         </div>
-        <div className="setting">
-          <div>
-            <strong>{t("settings.tray")}</strong>
-            <p>{t(isLinux ? "settings.tray.note.linux" : "settings.tray.note")}</p>
+        {!isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.tray")}</strong>
+              <p>{t(isLinux ? "settings.tray.note.linux" : "settings.tray.note")}</p>
+            </div>
+            <Toggle label={t("settings.tray")} checked={settings.closeToTray} onChange={(value) => settings.patch({ closeToTray: value })} />
           </div>
-          <Toggle label={t("settings.tray")} checked={settings.closeToTray} onChange={(value) => settings.patch({ closeToTray: value })} />
-        </div>
-        <div className="setting">
-          <div>
-            <strong>{t("settings.links.open")}</strong>
-            <p>{t("settings.links.open.note")}</p>
+        )}
+        {!isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.links.open")}</strong>
+              <p>{t("settings.links.open.note")}</p>
+            </div>
+            <Toggle label={t("settings.links.open")} checked={settings.handleLinks} onChange={(value) => void toggleLinks(value)} />
           </div>
-          <Toggle label={t("settings.links.open")} checked={settings.handleLinks} onChange={(value) => void toggleLinks(value)} />
-        </div>
+        )}
         {settings.handleLinks && associations.data?.overriddenByWindows && (
           <div className="setting">
             <div>
@@ -850,7 +880,7 @@ export default function Settings() {
               <button className="button button--primary" onClick={() => void updater.install()}>
                 {t("settings.updates.install", { version: updater.version })}
               </button>
-            ) : (
+            ) : isAndroid ? null : (
               <button className="button" disabled={!isDesktop || updater.status === "checking"} onClick={() => void updater.check()}>
                 <RefreshCw size={16} className={updater.status === "checking" ? "spin" : ""} />
                 {t("settings.updates.check")}
@@ -858,13 +888,15 @@ export default function Settings() {
             )}
           </div>
         </div>
-        <div className="setting">
-          <div>
-            <strong>{t("settings.updates.auto")}</strong>
-            <p>{t("settings.updates.auto.note")}</p>
+        {!isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.updates.auto")}</strong>
+              <p>{t("settings.updates.auto.note")}</p>
+            </div>
+            <Toggle label={t("settings.updates.auto")} checked={settings.autoUpdate} onChange={(value) => settings.patch({ autoUpdate: value })} />
           </div>
-          <Toggle label={t("settings.updates.auto")} checked={settings.autoUpdate} onChange={(value) => settings.patch({ autoUpdate: value })} />
-        </div>
+        )}
       </section>
 
       <section className="settings-group" data-section="settings-accounts">

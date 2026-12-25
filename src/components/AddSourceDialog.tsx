@@ -1,7 +1,7 @@
 import { showPlayer } from "../state/playerPlacement";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, Download, FileUp, Link2, LoaderCircle, Play, Search, X } from "lucide-react";
-import { backend, describeError, isDesktop, type TorrentFile, type TorrentPreview } from "../lib/backend";
+import { backend, describeError, isAndroid, isDesktop, type TorrentFile, type TorrentPreview } from "../lib/backend";
 import { formatBytes } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { baseName, guessTitleQuery, isMagnetLink, parseEpisode, parseQuality } from "../lib/parse";
@@ -52,6 +52,11 @@ function InputStep({
   const pickFile = async () => {
     if (!isDesktop) {
       onFile("demo.torrent");
+      return;
+    }
+    if (isAndroid) {
+      const path = await backend.pickFile({ title: t("addSource.file.dialog"), filterName: "Torrent", extensions: ["torrent"] });
+      if (path) onFile(path);
       return;
     }
     const { open } = await import("@tauri-apps/plugin-dialog");

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, CalendarDays, Copy, Download, House, LayoutGrid, ListVideo, Minus, Search, Settings, Square, X } from "lucide-react";
-import { isDesktop } from "../lib/backend";
+import { isAndroid, isDesktop } from "../lib/backend";
 import { useT } from "../lib/i18n";
 import { useOnlineCount } from "../state/online";
 import { useBrowse } from "../state/browse";
@@ -24,7 +24,7 @@ export function WindowButtons() {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    if (!isDesktop) return;
+    if (!isDesktop || isAndroid) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
     void appWindow().then(async (window) => {
@@ -39,7 +39,7 @@ export function WindowButtons() {
     };
   }, []);
 
-  if (!isDesktop) return null;
+  if (!isDesktop || isAndroid) return null;
   return (
     <div className="window-buttons">
       <button aria-label={t("shell.window.minimize")} onClick={() => void appWindow().then((w) => w.minimize())}>

@@ -5,12 +5,21 @@ use encoding_rs::WINDOWS_1251;
 use percent_encoding::{percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
+#[cfg(not(target_os = "android"))]
+use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 use tokio::time::{Instant, MissedTickBehavior};
 
+/// Where the forum's pages load: a hidden window, or on Android a hidden web view of the same screen.
+#[cfg(not(target_os = "android"))]
+type ForumWindow = WebviewWindow;
+#[cfg(target_os = "android")]
+type ForumWindow = crate::forum_page::ForumPage;
+
 const FORUM_HOST: &str = "rutracker.net";
+#[cfg(not(target_os = "android"))]
 const WORKER_WINDOW_LABEL: &str = "rutracker-worker";
 const MAIN_WINDOW_LABEL: &str = "main";
 const PARKING_URL: &str = "about:blank";
@@ -247,13 +256,24 @@ enum Signal {
 }
 
 struct Worker {
-    window: WebviewWindow,
+    window: ForumWindow,
     signals: UnboundedReceiver<Signal>,
     sender: UnboundedSender<Signal>,
     closed: bool,
 }
 
 impl Worker {
+    #[cfg(target_os = "android")]
+    fn open(app: &AppHandle, url: Url) -> Result<Self, String> {
+        let (sender, signals) = unbounded_channel();
+        let closed = sender.clone();
+        let window = ForumWindow::open(app, &url, move || {
+            let _ = closed.send(Signal::Closed);
+        });
+        Ok(Self { window, signals, sender, closed: false })
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn open(app: &AppHandle, url: Url) -> Result<Self, String> {
         let (sender, signals) = unbounded_channel();
 
@@ -312,6 +332,7 @@ impl Worker {
 
     fn reveal(&self) {
         let _ = self.window.show();
+        #[cfg(not(target_os = "android"))]
         let _ = self.window.unminimize();
         let _ = self.window.set_focus();
     }
@@ -687,6 +708,10 @@ pub async fn rutracker_maybe_signed_in(app: AppHandle) -> Result<Option<bool>, S
 #[tauri::command]
 pub fn rutracker_show_window(app: AppHandle) {
     REVEAL_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    // On Android the running request shows the page itself, on its next look at the flag above.
+    #[cfg(target_os = "android")]
+    let _ = app;
+    #[cfg(not(target_os = "android"))]
     if let Some(window) = app.get_webview_window(WORKER_WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.unminimize();

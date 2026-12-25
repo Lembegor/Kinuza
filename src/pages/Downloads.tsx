@@ -424,7 +424,7 @@ function Actions({ torrent, canFocus }: { torrent: TorrentView; canFocus?: boole
           {paused ? <Play size={17} /> : <Pause size={17} />}
         </button>
       )}
-      <button className="icon-button" aria-label={t("downloads.openFolder")} title={t("downloads.openFolder")} onClick={() => void openFolder(torrent.outputFolder)}>
+      <button data-opens-folder className="icon-button" aria-label={t("downloads.openFolder")} title={t("downloads.openFolder")} onClick={() => void openFolder(torrent.outputFolder)}>
         <FolderOpen size={17} />
       </button>
       <button className="icon-button" aria-label={t("common.delete")} title={t("common.delete")} onClick={remove}>

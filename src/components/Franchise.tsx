@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check } from "lucide-react";
 import { useT } from "../lib/i18n";
-import { imageUrl, tmdb, type CollectionPart } from "../lib/tmdb";
+import { cardPosterSize, imageUrl, tmdb, type CollectionPart } from "../lib/tmdb";
 import { useAsync } from "../lib/useAsync";
 import { isWatched, titleKey, unitKey, useLibrary } from "../state/library";
 import { QuickActions, Row } from "./Cards";
@@ -24,7 +24,7 @@ function FranchiseCard({ part, current }: { part: CollectionPart; current: boole
     (state) => isWatched(state.progress[unitKey("movie", part.id)]) || state.tracked[titleKey("movie", part.id)]?.status === "completed",
   );
   const released = isReleased(part);
-  const poster = imageUrl(part.poster, "w342");
+  const poster = imageUrl(part.poster, cardPosterSize);
 
   useEffect(() => {
     const card = cardRef.current;

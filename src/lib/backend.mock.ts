@@ -239,6 +239,10 @@ export async function mockInvoke(command: string, args: Record<string, unknown> 
         })
         .map((record) => JSON.stringify(record));
     }
+    case "device_adjust":
+    case "device_wifi_only":
+    case "device_mini":
+    case "device_fullscreen":
     case "tray_configure":
     case "log_write":
     case "logs_open":
@@ -706,6 +710,8 @@ export async function mockInvoke(command: string, args: Record<string, unknown> 
       if (custom) return custom(args.request);
       return { ready: false, titles: 0, clusters: [], candidates: [], seedsFound: 0, missing: [], profile: { movie: 0, tv: 0, anime: 0, languages: [], genres: [] }, people: [] };
     }
+    case "device_storages":
+      return [];
     case "take_launch_request":
       return null;
     case "associations_status":

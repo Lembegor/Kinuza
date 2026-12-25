@@ -5,6 +5,8 @@ use std::{
 };
 
 use serde::Deserialize;
+#[cfg(target_os = "android")]
+use tauri::Manager;
 use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -50,8 +52,13 @@ pub struct FileDialog {
 
 fn builder(window: &WebviewWindow, dialog: &FileDialog) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
     let extensions: Vec<&str> = dialog.extensions.iter().map(String::as_str).collect();
-    let mut builder = window.dialog().file().set_parent(window).set_title(&dialog.title);
-    if !extensions.is_empty() {
+    let mut builder = window.dialog().file().set_title(&dialog.title);
+    #[cfg(not(target_os = "android"))]
+    {
+        builder = builder.set_parent(window);
+    }
+    // Android file managers do not know subtitles and torrents by type and would grey them out.
+    if !extensions.is_empty() && !cfg!(target_os = "android") {
         builder = builder.add_filter(&dialog.filter_name, &extensions);
     }
     if let Some(name) = dialog.default_name.as_deref().filter(|name| !name.trim().is_empty()) {
@@ -63,7 +70,17 @@ fn builder(window: &WebviewWindow, dialog: &FileDialog) -> tauri_plugin_dialog::
 #[tauri::command]
 pub async fn file_pick(window: WebviewWindow, grants: State<'_, FileGrants>, dialog: FileDialog) -> Result<Option<String>, String> {
     let picked = builder(&window, &dialog).blocking_pick_file();
-    let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(None) };
+    #[cfg(target_os = "android")]
+    let path = match picked {
+        Some(file) => Some(PathBuf::from(crate::android::readable_path(window.app_handle(), &file.to_string()).await.map_err(|error| {
+            tracing::warn!("files: could not read the chosen file: {error}");
+            "file_unreadable".to_owned()
+        })?)),
+        None => None,
+    };
+    #[cfg(not(target_os = "android"))]
+    let path = picked.and_then(|file| file.into_path().ok());
+    let Some(path) = path else { return Ok(None) };
     grants.grant_read(&path);
     Ok(Some(path.to_string_lossy().into_owned()))
 }
@@ -71,7 +88,11 @@ pub async fn file_pick(window: WebviewWindow, grants: State<'_, FileGrants>, dia
 #[tauri::command]
 pub async fn file_save_target(window: WebviewWindow, grants: State<'_, FileGrants>, dialog: FileDialog) -> Result<Option<String>, String> {
     let picked = builder(&window, &dialog).blocking_save_file();
-    let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(None) };
+    #[cfg(target_os = "android")]
+    let path = picked.map(|file| PathBuf::from(file.to_string()));
+    #[cfg(not(target_os = "android"))]
+    let path = picked.and_then(|file| file.into_path().ok());
+    let Some(path) = path else { return Ok(None) };
     grants.grant_write(&path);
     Ok(Some(path.to_string_lossy().into_owned()))
 }
@@ -92,12 +113,17 @@ pub fn read_file_bytes(grants: State<'_, FileGrants>, path: String) -> Result<ta
 }
 
 #[tauri::command]
-pub fn write_text_file(grants: State<'_, FileGrants>, path: String, contents: String) -> Result<(), String> {
+pub async fn write_text_file(app: tauri::AppHandle, grants: State<'_, FileGrants>, path: String, contents: String) -> Result<(), String> {
     let path = PathBuf::from(path);
     if !grants.take_write(&path) {
         tracing::warn!("files: refused to write a file the person did not choose");
         return Err("file_not_chosen".to_owned());
     }
+    #[cfg(target_os = "android")]
+    if path.to_string_lossy().starts_with("content:") {
+        return crate::device::host(&app).write_file(&path.to_string_lossy(), &contents).await.map_err(|_| "file_unwritable".to_owned());
+    }
+    let _ = app;
     crate::store::write_atomic(&path, contents.as_bytes()).map_err(|_| "file_unwritable".to_owned())
 }
 

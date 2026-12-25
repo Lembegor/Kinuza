@@ -103,6 +103,7 @@ const VIDEO_ENCODERS: &[(&str, &[&str])] = &[
     ("h264_mf", &["-b:v", "8M"]),
     ("libopenh264", &["-b:v", "6M"]),
     ("h264_videotoolbox", &["-b:v", "8M"]),
+    ("h264_mediacodec", &["-b:v", "8M"]),
 ];
 
 static VIDEO_ENCODER: tokio::sync::OnceCell<Option<usize>> = tokio::sync::OnceCell::const_new();
@@ -137,6 +138,13 @@ fn duration_seconds(line: &str) -> Option<f64> {
 
 const TEXT_SUBTITLE_CODECS: &[&str] = &["subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"];
 
+/// On Android ffmpeg comes with the APK, named like a library so that Android unpacks it.
+#[cfg(target_os = "android")]
+pub fn executable(_data_dir: &Path) -> Option<PathBuf> {
+    crate::android::library_folder().map(|folder| folder.join("libffmpeg.so")).filter(|program| program.is_file())
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn executable(data_dir: &Path) -> Option<PathBuf> {
     let installed = data_dir.join(FOLDER_NAME).join(BINARIES_FOLDER_NAME).join(EXECUTABLE_NAME);
     if installed.is_file() {

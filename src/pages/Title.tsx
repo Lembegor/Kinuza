@@ -200,7 +200,7 @@ function MovieSources({ title, target, hideEmpty }: { title: TitleRef; target: A
                 <div className="source-row__file">{source.fileName}</div>
               </div>
               <SourceStatus source={source} />
-              <button className="icon-button" aria-label={t("title.source.reveal")} onClick={() => void revealFile(source)}>
+              <button data-opens-folder className="icon-button" aria-label={t("title.source.reveal")} onClick={() => void revealFile(source)}>
                 <FolderOpen size={16} />
               </button>
               <button className="icon-button" aria-label={t("title.source.remove")} title={t("title.source.remove")} onClick={() => removeSourceWithUndo(key, source)}>
@@ -262,7 +262,7 @@ function SeasonSources({ title, season }: { title: TitleRef; season: number }) {
               </div>
               <div className="source-row__file">{source.torrentName || source.fileName}</div>
             </div>
-            <button className="icon-button" aria-label={t("title.source.reveal")} title={t("title.source.reveal")} onClick={() => void revealFile(source)}>
+            <button data-opens-folder className="icon-button" aria-label={t("title.source.reveal")} title={t("title.source.reveal")} onClick={() => void revealFile(source)}>
               <FolderOpen size={16} />
             </button>
             <button

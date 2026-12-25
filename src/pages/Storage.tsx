@@ -205,7 +205,7 @@ export default function Storage() {
                 )}
               </div>
               <strong className="storage-item__size">{formatBytes(entry.bytes)}</strong>
-              <button className="icon-button" aria-label={t("downloads.openFolder")} title={t("downloads.openFolder")} onClick={() => void openFolder(entry.torrent.outputFolder)}>
+              <button data-opens-folder className="icon-button" aria-label={t("downloads.openFolder")} title={t("downloads.openFolder")} onClick={() => void openFolder(entry.torrent.outputFolder)}>
                 <FolderOpen size={16} />
               </button>
               <button
@@ -332,7 +332,7 @@ export default function Storage() {
         {totals && report.data?.dataDisk && (
           <p className="storage-path">
             {t("storage.where", { path: report.data.dataDisk.path })}{" "}
-            <button className="link-button" onClick={() => void openFolder(report.data!.dataDisk!.path)}>
+            <button data-opens-folder className="link-button" onClick={() => void openFolder(report.data!.dataDisk!.path)}>
               {t("downloads.openFolder")}
             </button>
           </p>

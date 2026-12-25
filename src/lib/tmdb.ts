@@ -1,3 +1,4 @@
+import { isAndroid } from "./platform";
 import { t } from "./i18n";
 import { report } from "./journal";
 
@@ -371,6 +372,9 @@ export type AiringEpisode = Pick<Episode, "season" | "episode" | "name" | "airDa
 export type PosterSize = "w185" | "w342" | "w500";
 export type BackdropSize = "w780" | "w1280" | "original";
 export type StillSize = "w300" | "w500";
+
+/** Posters in grids: a tablet draws the same card with twice the pixels. */
+export const cardPosterSize: PosterSize = isAndroid ? "w500" : "w342";
 
 export function imageUrl(path: string | null, size: PosterSize | BackdropSize | StillSize): string | null {
   return path ? `${route.images}/${size}${path}` : null;
