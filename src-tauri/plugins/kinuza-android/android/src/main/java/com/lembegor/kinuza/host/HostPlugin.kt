@@ -2,7 +2,6 @@ package com.lembegor.kinuza.host
 
 import android.Manifest
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,7 +10,6 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import android.util.Rational
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
@@ -346,11 +344,15 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
     fun mini(invoke: Invoke) {
         val args = invoke.parseArgs(MiniArgs::class.java)
         if (args.on && activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            // Android refuses shapes outside this range.
-            val shape = (args.width.toFloat() / args.height).coerceIn(0.42f, 2.39f)
-            val params = PictureInPictureParams.Builder().setAspectRatio(Rational((shape * 1000).toInt(), 1000))
-            activity.enterPictureInPictureMode(params.build())
+            activity.enterPictureInPictureMode(playback.miniWindow(args.width, args.height))
         }
+        invoke.resolve()
+    }
+
+    /** Leaves for the home screen without ending anything. */
+    @Command
+    fun leave(invoke: Invoke) {
+        activity.moveTaskToBack(true)
         invoke.resolve()
     }
 

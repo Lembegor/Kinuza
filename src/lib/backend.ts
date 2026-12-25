@@ -526,6 +526,7 @@ export const backend = {
   deviceAdjust: (kind: "brightness" | "volume", change: number) => call<number | null>("device_adjust", { kind, change }),
   deviceWifiOnly: (on: boolean) => call<void>("device_wifi_only", { on }),
   deviceStorages: () => call<{ path: string; removable: boolean }[]>("device_storages"),
+  deviceLeave: () => call<void>("device_leave"),
   deviceMini: (on: boolean, width: number, height: number) => call<void>("device_mini", { on, width, height }),
   deviceFullscreen: (on: boolean) => call<void>("device_fullscreen", { on }),
   configureTray: (enabled: boolean, labels: { open: string; quit: string; tooltip: string }) =>

@@ -240,6 +240,7 @@ export async function mockInvoke(command: string, args: Record<string, unknown> 
         .map((record) => JSON.stringify(record));
     }
     case "device_adjust":
+    case "device_leave":
     case "device_wifi_only":
     case "device_mini":
     case "device_fullscreen":

@@ -60,7 +60,8 @@ cpp = '$CXX'
 ar = 'llvm-ar'
 nm = 'llvm-nm'
 strip = 'llvm-strip'
-pkg-config = 'pkg-config'
+# Our own libraries are static, so their private dependencies have to be named too.
+pkg-config = ['pkg-config', '--static']
 [host_machine]
 system = 'android'
 cpu_family = '$family'
@@ -140,7 +141,7 @@ build_ffmpeg() {
   cd "$obj/ffmpeg"
   "$src/ffmpeg/configure" --prefix="$prefix" --target-os=android --enable-cross-compile --arch="$family" --cpu="$cpu" \
     --cc="$CC" --cxx="$CXX" --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config \
-    --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib ${page[*]} -Wl,-rpath,\\\$\\\$ORIGIN" \
+    --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib ${page[*]}" \
     --enable-shared --disable-static --enable-jni --enable-mediacodec --enable-libdav1d --disable-vulkan \
     --disable-doc --disable-debug --disable-autodetect --enable-zlib --disable-ffplay --disable-ffprobe --disable-indevs --disable-outdevs \
     --enable-indev=lavfi \
@@ -151,14 +152,14 @@ build_ffmpeg() {
 }
 
 build_mpv() {
-  with_meson mpv --default-library shared --prefer-static -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dmanpage-build=disabled \
+  with_meson mpv --default-library shared -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dmanpage-build=disabled \
     -Diconv=disabled -Dlua=disabled -Djavascript=disabled -Dlibcurl=disabled -Dvulkan=disabled -Dgl=enabled -Degl-android=enabled
 }
 
 collect() {
   local out="$root/src-tauri/resources/bin/android/$abi" readelf=llvm-readelf file
   rm -rf "$out"; mkdir -p "$out"
-  cp "$prefix"/lib/lib{mpv,avcodec,avformat,avfilter,avutil,swresample,swscale}.so "$out/"
+  cp "$prefix"/lib/lib{mpv,avcodec,avdevice,avformat,avfilter,avutil,swresample,swscale}.so "$out/"
   # Android only unpacks and lets run files that look like libraries.
   cp "$prefix/bin/ffmpeg" "$out/libffmpeg.so"
   for file in "$out"/*.so; do
@@ -166,6 +167,10 @@ collect() {
     if $readelf -lW "$file" | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit !bad }'; then
       echo "$file is not aligned to 16 KB pages" >&2; exit 1
     fi
+  done
+  # A library that is needed but not packed would only show on the tablet, as a crash at launch.
+  for file in $($readelf -d "$out"/*.so | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u); do
+    [ -f "$out/$file" ] || [ -f "$toolchain/sysroot/usr/lib/$triple/$api/$file" ] || { echo "$file is needed but not packed" >&2; exit 1; }
   done
   (cd "$out" && sha256sum *.so)
 }

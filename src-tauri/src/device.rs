@@ -46,3 +46,10 @@ pub fn device_wifi_only(on: bool) {
     #[cfg(target_os = "android")]
     crate::android::set_wifi_only(on);
 }
+
+/// Back on the first page: the app goes to the background and its downloads go on.
+#[tauri::command]
+pub fn device_leave(app: AppHandle) {
+    #[cfg(target_os = "android")]
+    host(&app).leave();
+}

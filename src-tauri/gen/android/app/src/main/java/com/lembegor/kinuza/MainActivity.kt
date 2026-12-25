@@ -5,14 +5,13 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
-  // The page decides what Back closes (src/lib/backButton.ts); the default would only walk the web history.
+  // The page decides what Back does (src/lib/backButton.ts), through Tauri's own back button event.
   override val handleBackNavigation = false
   private var page: WebView? = null
 
@@ -21,12 +20,6 @@ class MainActivity : TauriActivity() {
     val bars = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
-    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-      override fun handleOnBackPressed() {
-        val view = page ?: return leave()
-        view.evaluateJavascript("window.__kinuzaBack ? window.__kinuzaBack() : false") { handled -> if (handled != "true") leave() }
-      }
-    })
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -41,11 +34,6 @@ class MainActivity : TauriActivity() {
       }
       ViewCompat.onApplyWindowInsets(view, insets)
     }
-  }
-
-  /** Home, not the end: downloads and the page stay as they are. */
-  private fun leave() {
-    moveTaskToBack(true)
   }
 
   override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {

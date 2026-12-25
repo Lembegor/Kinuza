@@ -135,6 +135,7 @@ pub fn run() {
             commands::app_info,
             device::device_adjust,
             device::device_fullscreen,
+            device::device_leave,
             device::device_mini,
             device::device_storages,
             device::device_wifi_only,

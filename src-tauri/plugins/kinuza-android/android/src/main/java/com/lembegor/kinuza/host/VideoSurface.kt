@@ -1,6 +1,7 @@
 package com.lembegor.kinuza.host
 
-import android.content.Context
+import android.app.Activity
+import android.content.res.Configuration
 import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -13,7 +14,7 @@ import android.widget.FrameLayout
  * mpv's picture: a surface of its own under the web view. The system composes it apart from the interface, so frames
  * reach the display without passing through the web page.
  */
-class VideoSurface(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+class VideoSurface(private val activity: Activity) : SurfaceView(activity), SurfaceHolder.Callback {
     private var fps = 0f
 
     init {
@@ -26,6 +27,17 @@ class VideoSurface(context: Context) : SurfaceView(context), SurfaceHolder.Callb
     }
 
     fun place(x: Int, y: Int, width: Int, height: Int) {
+        if (activity.isInPictureInPictureMode) return
+        move(x, y, width, height)
+    }
+
+    /** The small window is all picture, and the page hears of its size too late to place it. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (activity.isInPictureInPictureMode) move(0, 0, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun move(x: Int, y: Int, width: Int, height: Int) {
         val params = layoutParams as FrameLayout.LayoutParams
         if (params.leftMargin == x && params.topMargin == y && params.width == width && params.height == height) return
         params.leftMargin = x

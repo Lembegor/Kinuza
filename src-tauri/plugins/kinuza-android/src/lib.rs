@@ -125,6 +125,10 @@ impl Host {
         self.tell("sessionStop", json!({}));
     }
 
+    pub fn leave(&self) {
+        self.tell("leave", json!({}));
+    }
+
     pub fn mini(&self, on: bool, width: u32, height: u32) {
         self.tell("mini", json!({ "on": on, "width": width, "height": height }));
     }

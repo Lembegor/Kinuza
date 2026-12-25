@@ -46,7 +46,8 @@ const ANDROID_OPTIONS: &[(&str, &str)] = &[
 
 /// Decodes in hardware and copies plain YUV back, so mpv scales and debands the untouched picture.
 const DECODER_COPY: &str = "mediacodec-copy";
-/// Keeps frames in the decoder. Android turns them into RGB on the way, so it is only for video too big to copy.
+/// Keeps frames in the decoder, for video too big to copy. A small tablet still drops frames of 4K here: `mediacodec_embed`
+/// would not, but mpv loses the picture for good when that output meets a frame decoded in software.
 const DECODER_DIRECT: &str = "mediacodec";
 const DECODER_SOFTWARE: &str = "no";
 const COPY_LIMIT: u64 = 1920 * 1200;

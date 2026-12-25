@@ -138,6 +138,8 @@ type AspectChoice = (typeof aspectChoices)[number];
 const thumbnailWidth = 240;
 const thumbnailHoverDelayMs = 90;
 const thumbnailBuckets = 160;
+// A preview takes a tablet most of a second, so a swipe may only ask for a new one now and then.
+const scrubPreviewStepSeconds = 5;
 const thumbnailMinStepSeconds = 4;
 const pieceBuckets = 240;
 const pieceRefreshMs = 2000;
@@ -155,11 +157,14 @@ const upscaleLevels: AnimeUpscale[] = ["off", "normal", "max"];
 const qualityProperties: Record<VideoQuality, [string, unknown][]> = {
   high: [["scale", "ewa_lanczossharp"], ["dscale", "mitchell"], ["cscale", "spline36"], ["deband", true]],
   balanced: [["scale", "spline36"], ["dscale", "mitchell"], ["cscale", "spline36"], ["deband", false]],
-  fast: [["scale", "bilinear"], ["dscale", "bilinear"], ["cscale", "bilinear"], ["deband", false]],
+  // OpenGL ES cannot smooth 16-bit textures, so mpv drops plain bilinear on 10-bit video there and shows raw pixels.
+  fast: isAndroid
+    ? [["scale", "catmull_rom"], ["dscale", "catmull_rom"], ["cscale", "catmull_rom"], ["deband", false]]
+    : [["scale", "bilinear"], ["dscale", "bilinear"], ["cscale", "bilinear"], ["deband", false]],
 };
 const subtitleFonts: Record<SubtitleFont, { mpv: string; css: string }> = {
-  sans: { mpv: isMac ? "Helvetica Neue Medium" : "Segoe UI Semibold", css: "system-ui, 'Segoe UI', 'Noto Sans', sans-serif" },
-  serif: { mpv: "Georgia", css: "Georgia, 'Noto Serif', 'DejaVu Serif', serif" },
+  sans: { mpv: isMac ? "Helvetica Neue Medium" : isAndroid ? "Roboto Medium" : "Segoe UI Semibold", css: "system-ui, 'Segoe UI', 'Noto Sans', sans-serif" },
+  serif: { mpv: isAndroid ? "Noto Serif" : "Georgia", css: "Georgia, 'Noto Serif', 'DejaVu Serif', serif" },
   rounded: { mpv: "Trebuchet MS", css: "'Trebuchet MS', 'Nunito', 'Ubuntu', sans-serif" },
   condensed: {
     mpv: isMac ? "Avenir Next Condensed Demi Bold" : "Bahnschrift SemiCondensed",
@@ -2158,7 +2163,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       hold.active = true;
       hold.rate = video.playbackRate;
       video.playbackRate = holdSpeedRate;
-      showHint(t("player.hint.holdSpeed", { rate: holdSpeedRate }));
+      showHint(t("player.hint.speed", { rate: holdSpeedRate }));
       return true;
     },
     scrubFrom: () => (Number.isFinite(filmLength()) && filmLength() > 0 ? { time: filmTime(), duration: filmLength() } : null),
@@ -3694,7 +3699,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
 
       {scrubbing && (
         <div className="player__scrub">
-          {thumbnail && <SeekPreview time={Math.round(scrubbing.time)} thumbnail={thumbnail} />}
+          {thumbnail && <SeekPreview time={Math.round(scrubbing.time / scrubPreviewStepSeconds) * scrubPreviewStepSeconds} thumbnail={thumbnail} />}
           <strong>{formatClock(scrubbing.time)}</strong>
           <span>
             {scrubbing.time >= scrubbing.from ? "+" : "−"}
@@ -4017,14 +4022,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
               <PictureInPicture2 size={19} />
             </button>
           )}
-          <button
-            className="player__button"
-            aria-label={fullscreen ? t("player.fullscreen.exit") : t("player.fullscreen.enter")}
-            title={`${fullscreen ? t("player.fullscreen.exit") : t("player.fullscreen.enter")} (F)`}
-            onClick={toggleFullscreen}
-          >
-            {fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
-          </button>
+          {/* On a tablet the player in a window of its own already fills the screen. */}
+          {!(isAndroid && !onPage) && (
+            <button
+              className="player__button"
+              aria-label={fullscreen ? t("player.fullscreen.exit") : t("player.fullscreen.enter")}
+              title={`${fullscreen ? t("player.fullscreen.exit") : t("player.fullscreen.enter")} (F)`}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
+            </button>
+          )}
         </div>
 
         {menu === "quality" && (

@@ -1,3 +1,4 @@
+import { backend } from "./backend";
 import { isAndroid } from "./platform";
 
 const overlays = "[role=dialog], [role=alertdialog], [role=menu], .player.is-full";
@@ -12,18 +13,21 @@ function hasHistory(): boolean {
 
 /**
  * Android's Back closes what is on top, then goes a page back. Everything that opens over a page already closes on Escape,
- * innermost first, so Back presses it. MainActivity.kt puts the app in the background when this returns false.
+ * innermost first, so Back presses it. On the first page it leaves the app in the background: downloads go on.
  */
-function goBack(): boolean {
+function goBack(): void {
   if (overlayOpen()) {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-    return true;
+  } else if (hasHistory()) {
+    window.history.back();
+  } else {
+    void backend.deviceLeave().catch(() => undefined);
   }
-  if (!hasHistory()) return false;
-  window.history.back();
-  return true;
 }
 
 export function listenForBack(): void {
-  if (isAndroid) (window as unknown as { __kinuzaBack: () => boolean }).__kinuzaBack = goBack;
+  if (!isAndroid) return;
+  void import("@tauri-apps/api/app")
+    .then(({ onBackButtonPress }) => onBackButtonPress(goBack))
+    .catch((error) => backend.appLog(`ui: the Back button stays with Android: ${String(error)}`));
 }

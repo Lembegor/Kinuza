@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from "react";
+import { isAndroid } from "./platform";
 
 const focusableSelector = [
   "button:not([disabled])",
@@ -26,6 +27,11 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
       const root = ref.current;
       if (!root || root.contains(document.activeElement)) return;
       const preferred = root.querySelector<HTMLElement>("[autofocus], [data-autofocus]") ?? focusables(root)[0] ?? root;
+      // On a tablet focus in a text field pulls the keyboard over half of the dialog before anyone asked to type.
+      if (isAndroid && preferred.matches("input, textarea")) {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        return;
+      }
       preferred.focus();
     });
 

@@ -1,6 +1,7 @@
 package com.lembegor.kinuza.host
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
+import android.util.Rational
 import java.net.URL
 import java.util.concurrent.Executors
 
@@ -26,6 +29,19 @@ class PlaybackSession(private val activity: Activity) {
     private var coverUrl: String? = null
     private var playing = false
     private var resumeOnFocus = false
+    private var shape = Rational(16, 9)
+
+    /** Android refuses shapes outside this range. */
+    fun miniWindow(width: Int, height: Int): PictureInPictureParams {
+        shape = Rational(((width.toFloat() / height).coerceIn(0.42f, 2.39f) * 1000).toInt(), 1000)
+        return miniWindow()
+    }
+
+    /** Leaving Kinuza with a film on turns it into the small window by itself, from Android 12 on. */
+    private fun miniWindow(): PictureInPictureParams = PictureInPictureParams.Builder()
+        .setAspectRatio(shape)
+        .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(playing) }
+        .build()
 
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(
@@ -77,6 +93,7 @@ class PlaybackSession(private val activity: Activity) {
 
     fun state(playing: Boolean, position: Long) {
         this.playing = playing
+        activity.setPictureInPictureParams(miniWindow())
         if (playing && !listening) {
             audio.requestAudioFocus(focus)
             activity.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
@@ -96,6 +113,7 @@ class PlaybackSession(private val activity: Activity) {
 
     fun stop() {
         playing = false
+        activity.setPictureInPictureParams(miniWindow())
         resumeOnFocus = false
         coverUrl = null
         if (listening) {
