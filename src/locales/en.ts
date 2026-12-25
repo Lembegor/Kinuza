@@ -611,6 +611,8 @@ export const en: Messages = {
   "settings.player.picture.fast": "Fast",
   "settings.player.autoSimplify": "Simplify when frames drop",
   "settings.player.autoSimplify.note": "If the graphics card falls behind and drops frames, the player lowers processing for that session.",
+  "settings.player.systemPicture": "System decoder for HDR and 4K",
+  "settings.player.systemPicture.note": "The tablet itself shows HDR and video larger than its screen when its decoder can. Turn it off if the picture stutters or the colors are wrong.",
   "settings.subtitles.look": "Subtitle style",
   "settings.subtitles.look.note": "Font, backing and colour. Styled ASS subtitles keep their own look.",
   "settings.subtitles.font": "Subtitle font",

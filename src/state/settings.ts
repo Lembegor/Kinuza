@@ -73,6 +73,7 @@ export interface Settings {
   videoQuality: VideoQuality;
   animeUpscale: AnimeUpscale;
   autoSimplify: boolean;
+  systemPicture: boolean;
   spoilerDescriptions: SpoilerMode;
   spoilerStills: boolean;
   gridDensity: GridDensity;
@@ -128,6 +129,7 @@ const defaults: Settings = {
   videoQuality: isAndroid ? "balanced" : "high",
   animeUpscale: "off",
   autoSimplify: true,
+  systemPicture: true,
   spoilerDescriptions: "blur",
   spoilerStills: true,
   gridDensity: "normal",
@@ -153,6 +155,10 @@ function upgrade(stored: Partial<Settings>): Partial<Settings> {
 
 const bytesPerKilobyte = 1024;
 const policyKeys = ["downloadLimit", "uploadLimit", "maxActiveDownloads", "seedRatio", "cacheLimitGb", "uploadByDefault", "wifiOnly"] as const;
+
+function applySystemPicture(settings: Settings): void {
+  if (isAndroid) void backend.deviceSystemPicture(settings.systemPicture).catch((error) => report("player", "journal.settings.policy", error));
+}
 
 function applyDownloadPolicy(settings: Settings): void {
   if (isAndroid) void backend.deviceWifiOnly(settings.wifiOnly).catch((error) => report("downloads", "journal.settings.policy", error));
@@ -194,6 +200,7 @@ export const machineKeys = [
   "seedRatio",
   "uploadByDefault",
   "wifiOnly",
+  "systemPicture",
   "cacheLimitGb",
   "handleLinks",
   "linksPrompted",
@@ -308,6 +315,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
     setApiKeyOverride(get().tmdbKey);
     setCatalogLanguage(get().language || fallbackCatalogLanguage);
     applyDownloadPolicy(get());
+    applySystemPicture(get());
   },
 
   patch(change) {
@@ -319,6 +327,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
       return;
     }
     if (policyKeys.some((key) => key in change)) applyDownloadPolicy(get());
+    if ("systemPicture" in change) applySystemPicture(get());
     persist(currentSettings(get()));
     if (!inMainProfile && machineKeys.some((key) => key in change)) persistMachine(currentSettings(get()));
   },

@@ -611,6 +611,8 @@ export const uk: Messages = {
   "settings.player.picture.fast": "Швидка",
   "settings.player.autoSimplify": "Спрощувати при ривках",
   "settings.player.autoSimplify.note": "Якщо відеокарта не встигає й кадри пропадають, плеєр сам знизить якість обробки на час перегляду.",
+  "settings.player.systemPicture": "Системний декодер для HDR і 4K",
+  "settings.player.systemPicture.note": "HDR і відео, більше за екран, показує сам планшет, якщо його декодер з цим упорається. Вимкніть, якщо зображення смикається або кольори неправильні.",
   "settings.subtitles.look": "Вигляд субтитрів",
   "settings.subtitles.look.note": "Шрифт, підкладка й колір. Оформлені ASS-субтитри аніме зберігають свій вигляд.",
   "settings.subtitles.font": "Шрифт субтитрів",

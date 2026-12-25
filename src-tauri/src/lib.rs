@@ -139,6 +139,7 @@ pub fn run() {
             device::device_mini,
             device::device_storages,
             device::device_wifi_only,
+            device::device_system_picture,
             commands::torrent_inspect,
             commands::torrent_add,
             commands::torrent_list,

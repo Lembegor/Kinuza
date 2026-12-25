@@ -2,7 +2,7 @@ package com.lembegor.kinuza.host
 
 import android.app.Activity
 import android.content.res.Configuration
-import android.os.Build
+import android.graphics.PixelFormat
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -24,6 +24,13 @@ class VideoSurface(private val activity: Activity) : SurfaceView(activity), Surf
         isClickable = false
         isFocusable = false
         holder.addCallback(this)
+        // Above the surface of SystemPicture, and still below the page.
+        setZOrderMediaOverlay(true)
+    }
+
+    /** With [on], mpv only draws subtitles, and the film shows through from the surface below. */
+    fun overlay(on: Boolean) {
+        holder.setFormat(if (on) PixelFormat.TRANSLUCENT else PixelFormat.OPAQUE)
     }
 
     fun place(x: Int, y: Int, width: Int, height: Int) {
@@ -53,14 +60,7 @@ class VideoSurface(private val activity: Activity) : SurfaceView(activity), Surf
         applyFrameRate()
     }
 
-    private fun applyFrameRate() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !holder.surface.isValid) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            holder.surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
-        } else {
-            holder.surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-        }
-    }
+    private fun applyFrameRate() = SystemPicture.applyFrameRate(holder.surface, fps)
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         nativeCreated(holder.surface)

@@ -22,6 +22,8 @@ pub struct Host {
 pub struct Display {
     pub refresh_rate: f64,
     pub hdr_types: Vec<i32>,
+    /// For testing: the system shows every film it can (SystemPicture.forced).
+    pub any_film: bool,
 }
 
 /// A folder films can be downloaded to without any permission.
@@ -55,6 +57,45 @@ impl Host {
 
     pub fn place_video(&self, [x, y, width, height]: [i32; 4]) {
         self.tell("placeVideo", json!({ "x": x, "y": y, "width": width, "height": height }));
+    }
+
+    pub fn picture_open(&self, address: &str) {
+        self.tell("pictureOpen", json!({ "address": address }));
+    }
+
+    pub fn picture_seek(&self, at: f64, number: i64) {
+        self.tell("pictureSeek", json!({ "at": at, "number": number }));
+    }
+
+    pub fn picture_run(&self, on: bool) {
+        self.tell("pictureRun", json!({ "on": on }));
+    }
+
+    pub fn picture_speed(&self, speed: f64) {
+        self.tell("pictureSpeed", json!({ "speed": speed }));
+    }
+
+    pub fn picture_shape(&self, zoom: f64, aspect: f64) {
+        self.tell("pictureShape", json!({ "zoom": zoom, "aspect": aspect }));
+    }
+
+    pub fn picture_styled(&self, on: bool) {
+        self.tell("pictureStyled", json!({ "on": on }));
+    }
+
+    pub fn picture_close(&self) {
+        self.tell("pictureClose", json!({}));
+    }
+
+    /// Writes the frame on the screen to a PNG file.
+    pub async fn picture_save(&self, path: &str) -> Result<(), String> {
+        self.ask("pictureSave", json!({ "address": path })).await.map(|_| ())
+    }
+
+    /// Whether the tablet's hardware shows this video at its full rate.
+    pub async fn picture_decodes(&self, codec: &str, ten_bit: bool, width: u64, height: u64, fps: f64, dolby_vision: u64) -> bool {
+        let video = json!({ "codec": codec, "tenBit": ten_bit, "width": width, "height": height, "fps": fps, "dolbyVision": dolby_vision });
+        self.ask("pictureDecodes", video).await.ok().and_then(|yes| yes.as_bool()).unwrap_or(false)
     }
 
     pub fn frame_rate(&self, fps: f64) {

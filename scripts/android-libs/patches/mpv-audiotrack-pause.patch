@@ -1,0 +1,42 @@
+diff --git a/audio/out/ao_audiotrack.c b/audio/out/ao_audiotrack.c
+index f483ccc..93a9e02 100644
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -834,6 +834,29 @@ static void start(struct ao *ao)
+     mp_cond_signal(&p->wakeup);
+ }
+ 
++static bool set_pause(struct ao *ao, bool paused)
++{
++    struct priv *p = ao->priv;
++    if (!p->audiotrack)
++        return false;
++
++    JNIEnv *env = MP_JNI_GET_ENV(ao);
++    if (paused) {
++        MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.pause);
++    } else {
++        MP_JNI_CALL_VOID(p->audiotrack, AudioTrack.play);
++    }
++    bool ok = MP_JNI_EXCEPTION_LOG(ao) >= 0;
++
++    // The old timestamp knows nothing of the time spent paused.
++    p->timestamp_fetched = 0;
++    p->timestamp_set = false;
++
++    if (!paused)
++        mp_cond_signal(&p->wakeup);
++    return ok;
++}
++
+ #define OPT_BASE_STRUCT struct priv
+ 
+ const struct ao_driver audio_out_audiotrack = {
+@@ -843,6 +866,7 @@ const struct ao_driver audio_out_audiotrack = {
+     .uninit    = uninit,
+     .reset     = stop,
+     .start     = start,
++    .set_pause = set_pause,
+     .priv_size = sizeof(struct priv),
+     .priv_defaults = &(const OPT_BASE_STRUCT) {
+         .cfg_pcm_float = 1,

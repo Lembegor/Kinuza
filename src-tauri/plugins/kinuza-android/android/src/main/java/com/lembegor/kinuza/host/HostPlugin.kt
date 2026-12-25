@@ -47,6 +47,31 @@ class PlaceArgs {
 class FrameRateArgs { var fps: Float = 0f }
 
 @InvokeArg
+class SeekArgs {
+    var at: Double = 0.0
+    var number: Int = 0
+}
+
+@InvokeArg
+class SpeedArgs { var speed: Float = 1f }
+
+@InvokeArg
+class ShapeArgs {
+    var zoom: Float = 1f
+    var aspect: Float = 0f
+}
+
+@InvokeArg
+class DecodesArgs {
+    var codec: String = ""
+    var tenBit: Boolean = false
+    var width: Int = 0
+    var height: Int = 0
+    var fps: Double = 0.0
+    var dolbyVision: Int = 0
+}
+
+@InvokeArg
 class AdjustArgs {
     lateinit var kind: String
     var change: Float = 0f
@@ -254,13 +279,111 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun placeVideo(invoke: Invoke) {
         val args = invoke.parseArgs(PlaceArgs::class.java)
-        video?.place(args.x, args.y, args.width, args.height)
+        area = intArrayOf(args.x, args.y, args.width, args.height)
+        picture?.place(args.x, args.y, args.width, args.height)
+        placeSubtitles()
+        invoke.resolve()
+    }
+
+    private var picture: SystemPicture? = null
+    private var area = intArrayOf(0, 0, 0, 0)
+    private var fps = 0f
+    private var styled = false
+
+    private external fun nativePicture(kind: String, detail: String)
+
+    /** mpv's surface is over the whole player, or over the film alone when the subtitles place their text by its frame. */
+    private fun placeSubtitles() {
+        val film = picture?.takeIf { styled }?.fitted()
+        // Of a film larger than the screen the edges are cut off, and the subtitles must not be.
+        val place = film?.takeIf { it[2] <= area[2] && it[3] <= area[3] } ?: area
+        if (place[2] > 0 && place[3] > 0) video?.place(place[0], place[1], place[2], place[3])
+    }
+
+    @Command
+    fun pictureDecodes(invoke: Invoke) {
+        val args = invoke.parseArgs(DecodesArgs::class.java)
+        onDisk(invoke) {
+            // Before Android 13 HDR on a plain screen comes out grey; mpv converts it properly.
+            val grey = args.tenBit && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && hdrTypes(activity.window.decorView.display).isEmpty()
+            val yes = !grey && SystemPicture.decodes(args.codec, args.tenBit, args.dolbyVision, args.width, args.height, args.fps)
+            JSObject().apply { put("value", yes) }
+        }
+    }
+
+    @Command
+    fun pictureOpen(invoke: Invoke) {
+        val parent = webView.parent as ViewGroup
+        picture?.close()
+        video()?.overlay(true)
+        picture = SystemPicture(activity, parent, ::nativePicture, ::placeSubtitles).also {
+            it.place(area[0], area[1], area[2], area[3])
+            it.open(invoke.parseArgs(FileArgs::class.java).address)
+            it.setFrameRate(fps)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureSeek(invoke: Invoke) {
+        val args = invoke.parseArgs(SeekArgs::class.java)
+        picture?.seek(args.at, args.number)
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureRun(invoke: Invoke) {
+        picture?.run(invoke.parseArgs(OnArgs::class.java).on)
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureSpeed(invoke: Invoke) {
+        picture?.speed(invoke.parseArgs(SpeedArgs::class.java).speed)
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureShape(invoke: Invoke) {
+        val args = invoke.parseArgs(ShapeArgs::class.java)
+        picture?.shape(args.zoom, args.aspect)
+        placeSubtitles()
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureStyled(invoke: Invoke) {
+        styled = invoke.parseArgs(OnArgs::class.java).on
+        placeSubtitles()
+        invoke.resolve()
+    }
+
+    @Command
+    fun pictureSave(invoke: Invoke) {
+        val shown = picture ?: return invoke.reject("no picture")
+        shown.saveFrame(invoke.parseArgs(FileArgs::class.java).address) { outcome ->
+            outcome.fold({ invoke.resolve(JSObject()) }, { invoke.reject(it.message ?: "failed") })
+        }
+    }
+
+    @Command
+    fun pictureClose(invoke: Invoke) {
+        val shown = picture
+        picture = null
+        if (shown != null) {
+            shown.close()
+            video?.overlay(false)
+            placeSubtitles()
+            video?.setFrameRate(fps)
+        }
         invoke.resolve()
     }
 
     @Command
     fun frameRate(invoke: Invoke) {
-        video?.setFrameRate(invoke.parseArgs(FrameRateArgs::class.java).fps)
+        fps = invoke.parseArgs(FrameRateArgs::class.java).fps
+        val shown = picture
+        if (shown != null) shown.setFrameRate(fps) else video?.setFrameRate(fps)
         invoke.resolve()
     }
 
@@ -364,6 +487,7 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
         val answer = JSObject()
         answer.put("refreshRate", (display?.refreshRate ?: 60f).toDouble())
         answer.put("hdrTypes", JSArray(hdrTypes(display).toTypedArray()))
+        answer.put("anyFilm", SystemPicture.forced(activity))
         invoke.resolve(answer)
     }
 

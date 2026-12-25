@@ -515,6 +515,15 @@ export default function Settings() {
             <Toggle label={t("settings.player.autoSimplify")} checked={settings.autoSimplify} onChange={(value) => settings.patch({ autoSimplify: value })} />
           </div>
         )}
+        {isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.player.systemPicture")}</strong>
+              <p>{t("settings.player.systemPicture.note")}</p>
+            </div>
+            <Toggle label={t("settings.player.systemPicture")} checked={settings.systemPicture} onChange={(value) => settings.patch({ systemPicture: value })} />
+          </div>
+        )}
         <div className="setting">
           <div>
             <strong>{t("player.audio.mode")}</strong>

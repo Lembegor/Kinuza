@@ -609,6 +609,8 @@ export const ru = {
   "settings.player.picture.fast": "Быстрое",
   "settings.player.autoSimplify": "Упрощать при рывках",
   "settings.player.autoSimplify.note": "Если видеокарта не успевает и кадры пропадают, плеер сам снизит качество обработки на время просмотра.",
+  "settings.player.systemPicture": "Системный декодер для HDR и 4K",
+  "settings.player.systemPicture.note": "HDR и видео крупнее экрана показывает сам планшет, если его декодер с этим справляется. Выключите, если картинка идёт рывками или цвета неверные.",
   "settings.subtitles.look": "Вид субтитров",
   "settings.subtitles.look.note": "Шрифт, подложка и цвет. Оформленные ASS-субтитры аниме сохраняют свой вид.",
   "settings.subtitles.font": "Шрифт субтитров",

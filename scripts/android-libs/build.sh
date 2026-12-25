@@ -70,7 +70,14 @@ endian = 'little'
 CROSS
 
 clone() { # folder, address, tag
-  [ -d "$src/$1" ] || git clone --quiet --depth 1 --recurse-submodules --shallow-submodules --branch "$3" "$2" "$src/$1"
+  [ -d "$src/$1" ] && return
+  git clone --quiet --depth 1 --recurse-submodules --shallow-submodules --branch "$3" "$2" "$src/$1"
+  local patch
+  for patch in "$here/patches/$1"-*.patch; do
+    # A checkout on Windows may have changed the line endings, which git would refuse.
+    [ -f "$patch" ] && tr -d '\r' < "$patch" | git -C "$src/$1" apply
+  done
+  return 0
 }
 sources() {
   local gitlab=https://gitlab.freedesktop.org github=https://github.com

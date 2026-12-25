@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{anyhow, bail};
 use jni::{
-    objects::JObject,
+    objects::{JObject, JString},
     refs::Global,
     sys::jint,
     EnvUnowned,
@@ -21,14 +21,23 @@ use jni::{
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_kinuza_android::Host;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    sync::mpsc::{unbounded_channel, UnboundedSender},
+};
 
-use super::{attach_ipc, Player, OPTIONS};
+use super::{
+    attach_ipc,
+    media3::{Act, Router, Video},
+    Player, OPTIONS,
+};
 
 const SOCKET_WAIT: Duration = Duration::from_secs(8);
 const SOCKET_NAME: &str = "mpv.sock";
 const FONTS_FILE_NAME: &str = "fonts.conf";
 const VIDEO_OUTPUT: &str = "gpu-next";
 const FORMAT_INT64: c_int = 4;
+const FORMAT_DOUBLE: c_int = 5;
 
 const ANDROID_OPTIONS: &[(&str, &str)] = &[
     // The picture turns on when Android hands over the surface.
@@ -63,6 +72,7 @@ extern "C" {
     fn mpv_create() -> *mut MpvHandle;
     fn mpv_set_option(handle: *mut MpvHandle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_set_option_string(handle: *mut MpvHandle, name: *const c_char, value: *const c_char) -> c_int;
+    fn mpv_get_property(handle: *mut MpvHandle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_set_property_string(handle: *mut MpvHandle, name: *const c_char, value: *const c_char) -> c_int;
     fn mpv_initialize(handle: *mut MpvHandle) -> c_int;
     fn mpv_terminate_destroy(handle: *mut MpvHandle);
@@ -165,8 +175,9 @@ pub async fn start(app: &AppHandle, data_dir: &Path, surface: bool) -> anyhow::R
     }
     host(app).show_video(surface);
 
-    let (commands, replies) = attach_ipc(app, connect(&socket).await?);
+    ANY_FILM.store(display.any_film, Ordering::Relaxed);
     let hdr = display.hdr_types;
+    let (commands, replies) = attach_ipc(app, through_router(app.clone(), connect(&socket).await?, !hdr.is_empty()));
     tracing::info!("mpv: started libmpv, display {rate} Hz, hdr types {hdr:?}");
     Ok(Player { process: Process { _core: core }, commands, replies })
 }
@@ -284,6 +295,183 @@ pub extern "system" fn Java_com_lembegor_kinuza_host_VideoSurface_nativeDestroye
         set_window(shared.core, 0);
     }
     shared.surface = None;
+}
+
+static SYSTEM_PICTURE: AtomicBool = AtomicBool::new(true);
+
+/// The setting: whether films may be shown by the system's decoder at all. It counts from the next film on.
+pub fn set_system_picture(on: bool) {
+    SYSTEM_PICTURE.store(on, Ordering::Relaxed);
+}
+
+static ANY_FILM: AtomicBool = AtomicBool::new(false);
+
+fn for_the_system(width: u64, height: u64) -> bool {
+    width * height > COPY_LIMIT || ANY_FILM.load(Ordering::Relaxed)
+}
+
+enum Input {
+    Page(Value),
+    Mpv(Value),
+    Decided(bool),
+    Picture(String, String),
+    Saved(Value, Result<(), String>),
+}
+
+static PICTURE_EVENTS: Mutex<Option<UnboundedSender<Input>>> = Mutex::new(None);
+
+/// Puts the router of media3.rs between the interface and mpv's socket.
+fn through_router(app: AppHandle, socket: tokio::net::UnixStream, hdr_screen: bool) -> tokio::io::DuplexStream {
+    let (page, ours) = tokio::io::duplex(256 * 1024);
+    let (page_reads, mut page_writes) = tokio::io::split(ours);
+    let (mpv_reads, mut mpv_writes) = socket.into_split();
+    let (sender, mut inputs) = unbounded_channel();
+    if let Ok(mut events) = PICTURE_EVENTS.lock() {
+        *events = Some(sender.clone());
+    }
+    let page_ends = read_lines(page_reads, sender.clone(), Input::Page);
+    let mpv_ends = read_lines(mpv_reads, sender.clone(), Input::Mpv);
+    tokio::spawn(async move {
+        let mut router = Router::new();
+        let mut ends = Box::pin(async move { tokio::select! { _ = page_ends => (), _ = mpv_ends => () } });
+        loop {
+            let input = tokio::select! {
+                biased;
+                input = inputs.recv() => input,
+                _ = &mut ends => None,
+            };
+            let acts = match input {
+                None => break,
+                Some(Input::Page(message)) => router.from_page(message),
+                Some(Input::Mpv(message)) => router.from_mpv(message, SYSTEM_PICTURE.load(Ordering::Relaxed), hdr_screen, for_the_system),
+                Some(Input::Decided(yes)) => router.decided(yes),
+                Some(Input::Saved(request, outcome)) => vec![Router::saved(&request, outcome)],
+                Some(Input::Picture(kind, detail)) => picture_event(&mut router, &kind, &detail),
+            };
+            for act in acts {
+                let written = match act {
+                    Act::Page(message) => page_writes.write_all(format!("{message}\n").as_bytes()).await,
+                    Act::Mpv(message) => mpv_writes.write_all(format!("{message}\n").as_bytes()).await,
+                    act => {
+                        carry_out(&app, act, &sender);
+                        Ok(())
+                    }
+                };
+                if written.is_err() {
+                    break;
+                }
+            }
+        }
+        host(&app).picture_close();
+    });
+    page
+}
+
+/// Ends when the other side closes; what it sent before that is in the queue by then.
+fn read_lines<R>(reader: R, sender: UnboundedSender<Input>, wrap: fn(Value) -> Input) -> tokio::task::JoinHandle<()>
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(reader).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Ok(message) = serde_json::from_str(&line) {
+                let _ = sender.send(wrap(message));
+            }
+        }
+    })
+}
+
+fn picture_event(router: &mut Router, kind: &str, detail: &str) -> Vec<Act> {
+    match kind {
+        "ready" => router.ready(detail.parse().unwrap_or(-1)),
+        "waiting" => router.waiting(),
+        "stats" => {
+            if let Ok(Value::Object(stats)) = serde_json::from_str(detail) {
+                router.stats(stats);
+            }
+            Vec::new()
+        }
+        "failed" => {
+            tracing::warn!("media3: gave the film back to mpv: {detail}");
+            router.failed()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn carry_out(app: &AppHandle, act: Act, answers: &UnboundedSender<Input>) {
+    let kotlin = host(app);
+    match act {
+        Act::Decide { video, hdr } => {
+            let (app, answers) = (app.clone(), answers.clone());
+            tauri::async_runtime::spawn(async move {
+                let yes = decides(&app, &video, hdr).await;
+                let _ = answers.send(Input::Decided(yes));
+            });
+        }
+        Act::SaveFrame { path, request } => {
+            let (app, answers) = (app.clone(), answers.clone());
+            tauri::async_runtime::spawn(async move {
+                let outcome = host(&app).picture_save(&path).await;
+                let _ = answers.send(Input::Saved(request, outcome));
+            });
+        }
+        Act::Open(address) => kotlin.picture_open(&address),
+        Act::Seek { at, number } => kotlin.picture_seek(at, number),
+        Act::Run(on) => kotlin.picture_run(on),
+        Act::Speed(speed) => kotlin.picture_speed(speed),
+        Act::Shape { zoom, aspect } => kotlin.picture_shape(zoom, aspect),
+        Act::Styled(on) => kotlin.picture_styled(on),
+        Act::Close => kotlin.picture_close(),
+        Act::Mpv(_) | Act::Page(_) => {}
+    }
+}
+
+async fn decides(app: &AppHandle, video: &Video, hdr: bool) -> bool {
+    let yes = host(app).picture_decodes(&video.codec, video.ten_bit, video.width, video.height, video.fps, video.dolby_vision).await;
+    let Video { codec, ten_bit, width, height, fps, dolby_vision, .. } = video;
+    tracing::info!(
+        "media3: {codec} {width}x{height} at {fps:.3} fps ten_bit={ten_bit} dolby_vision={dolby_vision} hdr={hdr}: {}",
+        if yes { "the system shows the picture" } else { "stays with mpv" }
+    );
+    yes
+}
+
+/// The time of the sound, which the system's picture follows (MpvClock in SystemPicture.kt).
+#[no_mangle]
+pub extern "system" fn Java_com_lembegor_kinuza_host_MpvClock_nativeTime<'local>(_env: EnvUnowned<'local>, _clock: JObject<'local>) -> f64 {
+    let shared = shared();
+    if shared.core == 0 {
+        return f64::NAN;
+    }
+    ["audio-pts", "time-pos"]
+        .iter()
+        .find_map(|name| {
+            let mut value = 0f64;
+            let code = unsafe {
+                mpv_get_property(shared.core as *mut MpvHandle, text(name).as_ptr(), FORMAT_DOUBLE, (&mut value as *mut f64).cast())
+            };
+            (code >= 0).then_some(value)
+        })
+        .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_lembegor_kinuza_host_HostPlugin_nativePicture<'local>(
+    mut env: EnvUnowned<'local>,
+    _plugin: JObject<'local>,
+    kind: JString<'local>,
+    detail: JString<'local>,
+) {
+    let _ = env
+        .with_env(|_env| -> Result<(), jni::errors::Error> {
+            if let Some(events) = PICTURE_EVENTS.lock().ok().and_then(|events| events.clone()) {
+                let _ = events.send(Input::Picture(kind.to_string(), detail.to_string()));
+            }
+            Ok(())
+        })
+        .into_outcome();
 }
 
 async fn connect(socket: &Path) -> anyhow::Result<tokio::net::UnixStream> {

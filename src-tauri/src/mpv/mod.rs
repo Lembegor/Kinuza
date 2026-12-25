@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", test))]
+mod media3;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -17,6 +19,8 @@ use macos as platform;
 #[cfg(windows)]
 use windows as platform;
 
+#[cfg(target_os = "android")]
+pub use android::set_system_picture;
 #[cfg(windows)]
 pub use windows::{executable, has_bundled};
 

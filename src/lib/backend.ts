@@ -524,6 +524,7 @@ export const backend = {
   downloadOnlineSubtitle: (apiKey: string, fileId: number) =>
     call<ArrayBuffer>("online_subtitles_download", { apiKey, fileId }),
   deviceAdjust: (kind: "brightness" | "volume", change: number) => call<number | null>("device_adjust", { kind, change }),
+  deviceSystemPicture: (on: boolean) => call<void>("device_system_picture", { on }),
   deviceWifiOnly: (on: boolean) => call<void>("device_wifi_only", { on }),
   deviceStorages: () => call<{ path: string; removable: boolean }[]>("device_storages"),
   deviceLeave: () => call<void>("device_leave"),

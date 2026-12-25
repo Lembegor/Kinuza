@@ -3068,8 +3068,10 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     if (!usingMpv || !settings.autoSimplify || !playing || buffering || (sessionQuality === "fast" && upscaleLevel === "off")) return;
     const timer = setInterval(() => {
       void mpv
-        .stats(["frame-drop-count", "decoder-frame-drop-count"])
+        .stats(["frame-drop-count", "decoder-frame-drop-count", "current-vo"])
         .then((stats) => {
+          // The tablet's own decoder shows this film: mpv has no picture to make simpler.
+          if (stats["current-vo"] === "media3") return;
           const dropped = Number(stats["frame-drop-count"] ?? 0) + Number(stats["decoder-frame-drop-count"] ?? 0);
           const check = dropCheck.current;
           check.bad = check.last >= 0 && dropped - check.last > droppedFramesPerCheck ? check.bad + 1 : 0;
