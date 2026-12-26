@@ -27,6 +27,7 @@ const hotkeys: Hotkey[] = [
   { keys: ["A"], label: "hotkeys.audio" },
   { keys: ["C"], label: "hotkeys.subtitles" },
   { keys: ["G", "H"], label: "hotkeys.subtitleDelay" },
+  { keys: ["X"], label: "hotkeys.swapSubtitles" },
   { keys: ["[", "]"], label: "hotkeys.speed" },
   { keys: ["PgUp", "PgDn"], label: "hotkeys.chapters" },
   { keys: ["+", "−"], label: "hotkeys.zoom" },

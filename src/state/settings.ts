@@ -3,6 +3,7 @@ import { backend } from "../lib/backend";
 import { isAndroid, isLinux } from "../lib/platform";
 import { t } from "../lib/i18n";
 import { report } from "../lib/journal";
+import type { DualLayout } from "../lib/dualSubtitles";
 import type { AppLanguage } from "../lib/languages";
 import { setApiKeyOverride, setCatalogLanguage } from "../lib/tmdb";
 import { useUi } from "./ui";
@@ -70,6 +71,7 @@ export interface Settings {
   subtitleColor: SubtitleColor;
   subtitleBackground: SubtitleBackground;
   subtitlePosition: number;
+  dualSubtitles: Partial<DualLayout>;
   videoQuality: VideoQuality;
   animeUpscale: AnimeUpscale;
   autoSimplify: boolean;
@@ -126,6 +128,7 @@ const defaults: Settings = {
   subtitleColor: "white",
   subtitleBackground: "outline",
   subtitlePosition: 0,
+  dualSubtitles: {},
   videoQuality: isAndroid ? "balanced" : "high",
   animeUpscale: "off",
   autoSimplify: true,

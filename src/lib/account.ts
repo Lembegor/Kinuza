@@ -32,6 +32,8 @@ export interface TitlePreferences {
   subtitleTimings?: Record<string, SavedSubtitleTiming>;
   /** By film or episode, so that opening it again brings the same subtitle back. */
   onlineSubtitles?: Record<string, KeptSubtitle>;
+  secondSubtitleLanguage?: string;
+  secondSubtitleDelay?: number;
   audioDelay?: number;
   lastTorrent?: string;
   updatedAt: number;

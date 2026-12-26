@@ -296,6 +296,12 @@
   pointer-events: none;
 }
 
+/* Over a film the bottom belongs to the subtitles. */
+:root:has(.player.is-full:not(.is-mini)) .toasts {
+  top: calc(88px + var(--safe-top, 0px));
+  bottom: auto;
+}
+
 .toast {
   display: flex;
   align-items: center;

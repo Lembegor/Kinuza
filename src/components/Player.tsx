@@ -25,6 +25,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Rows2,
   RotateCw,
   Settings2,
   SkipBack,
@@ -62,7 +63,6 @@ import { setMiniWindow } from "../lib/miniWindow";
 import { formatBytes, formatClock, formatSpeed } from "../lib/format";
 import { baseName, isSubtitleFile, parseEpisode, qualityFromSize, qualityRank } from "../lib/parse";
 import {
-  activeCueText,
   compareSubtitleLabels,
   decodeSubtitleBytes,
   describeSubtitleFile,
@@ -70,6 +70,7 @@ import {
   type Cue,
   type SubtitleLabel,
 } from "../lib/subtitles";
+import { dualLayoutOf, swapped, type SubtitleSlot } from "../lib/dualSubtitles";
 import { asWritten, filmTimeOf, isAsWritten, retimeSubtitles, sameRate, scaleBetween, spokenLines, type SubtitleTiming } from "../lib/subtitleTiming";
 import { imageUrl, tmdb, type Episode } from "../lib/tmdb";
 import { useAsync } from "../lib/useAsync";
@@ -98,6 +99,9 @@ import { placementFor, usePlayerPlacement, type Placement } from "../state/playe
 import { usePlayerHost } from "./player/usePlayerHost";
 import { LevelGauge, type LevelGaugeHandle } from "./player/LevelGauge";
 import { SubtitleAligner } from "./player/SubtitleAligner";
+import { SubtitleEditor } from "./player/SubtitleEditor";
+import { SubtitleLayer, type LineLook } from "./player/SubtitleLayer";
+import { useCueText } from "./player/useCueText";
 import { useSubtitleSync } from "./player/useSubtitleSync";
 import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
@@ -930,7 +934,6 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const [subtitleKey, setSubtitleKey] = useState<string | null>(null);
   const [subtitleLabel, setSubtitleLabel] = useState("");
   const [resolution, setResolution] = useState("");
-  const [subtitleText, setSubtitleText] = useState("");
   const [volume, setVolume] = useState(settings.volume);
   const [muted, setMuted] = useState(settings.muted);
   const externalPlayer = useAsync(getAppInfo, []).data?.externalPlayer ?? null;
@@ -962,9 +965,18 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const [outsideSubtitle, setOutsideSubtitle] = useState<OutsideSubtitle | null>(null);
   const externalSubtitle = useRef<OutsideSubtitle | null>(null);
   externalSubtitle.current = outsideSubtitle;
-  const outsideTrack = useRef<number | null>(null);
+  const [outsideSecond, setOutsideSecond] = useState<OutsideSubtitle | null>(null);
+  const secondOutside = useRef<OutsideSubtitle | null>(null);
+  secondOutside.current = outsideSecond;
+  const outsideTracks = useRef<Record<SubtitleSlot, number | null>>({ main: null, second: null });
+  /** Adding a track takes mpv a moment, so changes to a line wait for each other. */
+  const outsideTurn = useRef<Record<SubtitleSlot, Promise<void>>>({ main: Promise.resolve(), second: Promise.resolve() });
+  /** Which of the two lines the menu and the search are about. */
+  const [subtitleSlot, setSubtitleSlot] = useState<SubtitleSlot>("main");
+  const [editorShown, setEditorShown] = useState(false);
+  const [mpvTexts, setMpvTexts] = useState<Record<SubtitleSlot, string>>({ main: "", second: "" });
   const [filmFps, setFilmFps] = useState(0);
-  const [alignerShown, setAlignerShown] = useState(false);
+  const [aligner, setAligner] = useState<SubtitleSlot | null>(null);
   const [audioTrack, setAudioTrack] = useState<number | null>(null);
   const [convertedTrack, setConvertedTrack] = useState<number | null>(null);
   const [embeddedSubtitle, setEmbeddedSubtitle] = useState<number | null>(null);
@@ -1010,7 +1022,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const [aspect, setAspect] = useState<AspectChoice>("auto");
   const [secondary, setSecondary] = useState<{ key: string; label: string } | null>(null);
   const [secondaryCues, setSecondaryCues] = useState<Cue[]>([]);
-  const [secondaryText, setSecondaryText] = useState("");
+  const [secondDelay, setSecondDelay] = useState(0);
   const [secondaryEmbedded, setSecondaryEmbedded] = useState<number | null>(null);
   const [pieces, setPieces] = useState<number[] | null>(null);
   const [sessionQuality, setSessionQuality] = useState<VideoQuality>(settings.videoQuality);
@@ -2437,6 +2449,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         "]": () => stepRate(1),
         g: () => shiftSubtitles(-delayStepSeconds),
         h: () => shiftSubtitles(delayStepSeconds),
+        x: () => secondary && useSettings.getState().patch({ dualSubtitles: swapped(dualLayoutOf(useSettings.getState().dualSubtitles)) }),
         s: () => {
           if (skippable) skipSegment(skippable.end);
         },
@@ -2445,7 +2458,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           if (episodesShown) setEpisodesShown(false);
           else if (hotkeysShown) setHotkeysShown(false);
           else if (statsShown) setStatsShown(false);
-          else if (alignerShown) setAlignerShown(false);
+          else if (editorShown) setEditorShown(false);
+          else if (aligner) setAligner(null);
           else if (onlinePanel) setOnlinePanel(false);
           else if (menu) setMenu(null);
           else if (fullscreen && !isAndroid) toggleFullscreen();
@@ -2475,23 +2489,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seekBy, seekTo, changeVolume, toggleFullscreen, toggleTheater, playNext, close, menu, fullscreen, wakeControls, rate, showHint, subtitleDelay, skippable, toggleMini, onlinePanel, alignerShown, hotkeysShown, statsShown, previousEpisode, episodesShown, placement, onPage, askStill, attended]);
+  }, [togglePlay, seekBy, seekTo, changeVolume, toggleFullscreen, toggleTheater, playNext, close, menu, fullscreen, wakeControls, rate, showHint, subtitleDelay, skippable, toggleMini, onlinePanel, aligner, editorShown, secondary, hotkeysShown, statsShown, previousEpisode, episodesShown, placement, onPage, askStill, attended]);
 
 
-  useEffect(() => {
-    if (cues.length === 0) {
-      setSubtitleText("");
-      return;
-    }
-    let frame = 0;
-    const update = () => {
-      const text = activeCueText(cues, filmTime() - subtitleDelay);
-      setSubtitleText((previous) => (previous === text ? previous : text));
-      frame = requestAnimationFrame(update);
-    };
-    frame = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(frame);
-  }, [cues, subtitleDelay]);
+  const subtitleText = useCueText(cues, subtitleDelay, filmTime, rate);
+  const secondaryText = useCueText(secondaryCues, secondDelay, filmTime, rate);
 
   const bufferingNow = useRef(buffering);
   bufferingNow.current = buffering;
@@ -2511,28 +2513,22 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   }, [secondaryEmbeddedCues, secondaryEmbedded]);
 
   useEffect(() => {
-    if (secondaryCues.length === 0) {
-      setSecondaryText("");
+    if (!usingMpv || generation === 0 || !secondary) return;
+    if (secondOutside.current) {
+      outsideTracks.current.second = null;
+      void showOutside(secondOutside.current, "second").catch(() => undefined);
       return;
     }
-    let frame = 0;
-    const update = () => {
-      const text = activeCueText(secondaryCues, filmTime() - subtitleDelay);
-      setSecondaryText((previous) => (previous === text ? previous : text));
-      frame = requestAnimationFrame(update);
-    };
-    frame = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(frame);
-  }, [secondaryCues, subtitleDelay]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!usingMpv || generation === 0 || !secondary?.key.startsWith("embedded:")) return;
+    if (!secondary.key.startsWith("embedded:")) return;
     const index = Number(secondary.key.slice("embedded:".length));
     void mpv.set("secondary-sid", mpvPlayer.video.subtitleId(index) ?? "no").catch(() => undefined);
   }, [generation]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const chooseSecondaryEmbedded = (track: SubtitleTrackInfo) => {
+  const chooseSecondaryEmbedded = (track: SubtitleTrackInfo, byUser = true) => {
+    setOutsideSecond(null);
+    secondOutside.current = null;
     setSecondary({ key: `embedded:${track.index}`, label: embeddedSubtitleLabel(track, locale) });
+    setSecondDelay(preferences?.secondSubtitleDelay ?? preferences?.subtitleDelay ?? 0);
     if (usingMpv) {
       void mpv.set("secondary-sid", mpvPlayer.video.subtitleId(track.index) ?? "no").catch((error) => toast(describeError(error), "error"));
     } else {
@@ -2540,24 +2536,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       setSecondaryEmbedded(track.index);
     }
     setMenu(null);
-  };
-
-  const chooseSecondaryFile = async (option: SubtitleOption) => {
-    if (!source) return;
-    try {
-      const response = await fetch(await streamUrl(source.infoHash, option.file.index));
-      if (!response.ok) throw new Error("file_unreadable");
-      const parsed = parseSubtitles(decodeSubtitleBytes(await response.arrayBuffer()));
-      if (parsed.length === 0) {
-        toast(t("player.subtitles.noneInFile"), "error");
-        return;
-      }
-      setSecondaryEmbedded(null);
-      setSecondaryCues(parsed);
-      setSecondary({ key: option.key, label: option.label });
-      setMenu(null);
-    } catch (error) {
-      toast(describeError(error), "error");
+    if (byUser) {
+      forgetKept("second");
+      rememberForTitle(session.title, { secondSubtitleLanguage: languageCode(track.language) });
     }
   };
 
@@ -2565,13 +2546,28 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     setSecondary(null);
     setSecondaryEmbedded(null);
     setSecondaryCues([]);
+    setOutsideSecond(null);
+    secondOutside.current = null;
+    setEditorShown(false);
     if (usingMpv) void mpv.set("secondary-sid", "no").catch(() => undefined);
     setMenu(null);
+    forgetKept("second");
+    rememberForTitle(session.title, { secondSubtitleLanguage: "" });
   };
 
   useEffect(() => {
     if (usingMpv) void mpv.set("sub-delay", subtitleDelay).catch(() => undefined);
   }, [usingMpv, subtitleDelay, generation]);
+  useEffect(() => {
+    if (usingMpv) void mpv.set("secondary-sub-delay", secondDelay).catch(() => undefined);
+  }, [usingMpv, secondDelay, generation]);
+  useEffect(() => {
+    if (!usingMpv) return;
+    mpvPlayer.video.onSubtitleText = (slot, text) => setMpvTexts((before) => (before[slot] === text ? before : { ...before, [slot]: text }));
+    return () => {
+      mpvPlayer.video.onSubtitleText = null;
+    };
+  }, [usingMpv, mpvPlayer.video]);
 
   useEffect(() => {
     if (!usingMpv || generation === 0) return;
@@ -2579,14 +2575,14 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       const id = mpvPlayer.video.audioId(audioTrack);
       if (id !== null) void mpv.set("aid", id).catch(() => undefined);
     }
-    outsideTrack.current = null;
+    outsideTracks.current.main = null;
     void mpv
       .stats(["container-fps"])
       .then((stats) => setFilmFps(Number(stats["container-fps"]) || 0))
       .catch(() => undefined);
     const external = externalSubtitle.current;
     if (external) {
-      void showOutside(external).catch((error) => toast(describeError(error), "error"));
+      void showOutside(external, "main").catch((error) => toast(describeError(error), "error"));
     } else if (embeddedSubtitle !== null) {
       void mpv.set("sid", mpvPlayer.video.subtitleId(embeddedSubtitle) ?? "no").catch(() => undefined);
     }
@@ -2612,9 +2608,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const rememberSubtitles = (language: string | null, byUser: boolean, track?: SubtitleTrackInfo) => {
     subtitlesDecided.current = true;
     if (!byUser || (!language && !track)) return;
-    const { [session.unitKey]: _forgotten, ...others } = useLibrary.getState().preferences[preferencesKey]?.onlineSubtitles ?? {};
+    forgetKept("main");
     rememberForTitle(session.title, {
-      onlineSubtitles: others,
       ...(language ? { subtitleLanguage: language } : {}),
       subtitleTitle: track?.title ?? "",
       subtitleSigns: track ? showsSignsOnly(track) : false,
@@ -2634,34 +2629,51 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   };
   const timingKey = (key: string) => `${source?.infoHash.slice(0, 12)}:${source?.fileIndex}|${key}`;
 
-  const shiftSubtitles = (step: number) => {
-    const next = step === 0 ? 0 : clampDelay(subtitleDelay + step);
-    setSubtitleDelay(next);
-    if (outsideSubtitle) rememberTiming(outsideSubtitle, next);
-    else rememberForTitle(session.title, { subtitleDelay: next });
-    showHint(t("player.delay.subtitles.hint", { value: formatDelay(next) }));
+  const shiftSubtitles = (step: number, slot: SubtitleSlot = "main") => {
+    const second = slot === "second";
+    const next = step === 0 ? 0 : clampDelay((second ? secondDelay : subtitleDelay) + step);
+    const outside = second ? outsideSecond : outsideSubtitle;
+    (second ? setSecondDelay : setSubtitleDelay)(next);
+    if (outside) rememberTiming(outside, next);
+    else rememberForTitle(session.title, second ? { secondSubtitleDelay: next } : { subtitleDelay: next });
+    showHint(t(second ? "player.dual.delay.hint" : "player.delay.subtitles.hint", { value: formatDelay(next) }));
   };
 
   /** Hands the subtitle over with its times moved, so that every player, a television and the watch party get the same. */
-  const showOutside = async (outside: OutsideSubtitle) => {
+  const showOutside = (outside: OutsideSubtitle, slot: SubtitleSlot): Promise<void> => {
     if (!usingMpv) {
-      setCues(outside.cues.map((cue) => ({ ...cue, start: filmTimeOf(outside.timing, cue.start), end: filmTimeOf(outside.timing, cue.end) })));
-      return;
+      const moved = outside.cues.map((cue) => ({ ...cue, start: filmTimeOf(outside.timing, cue.start), end: filmTimeOf(outside.timing, cue.end) }));
+      (slot === "main" ? setCues : setSecondaryCues)(moved);
+      return Promise.resolve();
     }
-    const before = outsideTrack.current;
-    const id = await mpvPlayer.video.addSubtitle(retimeSubtitles(outside.text, outside.timing), outside.label, true);
-    outsideTrack.current = id;
-    if (before !== null && before !== id) void mpv.command("sub-remove", before).catch(() => undefined);
+    const latest = () => (slot === "main" ? externalSubtitle : secondOutside).current;
+    const turn = outsideTurn.current[slot].then(async () => {
+      if (latest()?.key !== outside.key) return;
+      const before = outsideTracks.current[slot];
+      const id = await mpvPlayer.video.addSubtitle(retimeSubtitles(outside.text, outside.timing), outside.label, slot === "main");
+      outsideTracks.current[slot] = id;
+      if (slot === "second" && id !== null) await mpv.set("secondary-sid", id);
+      if (before !== null && before !== id) void mpv.command("sub-remove", before).catch(() => undefined);
+    });
+    outsideTurn.current[slot] = turn.catch(() => undefined);
+    return turn;
   };
 
-  const retime = (timing: SubtitleTiming) => {
-    const outside = externalSubtitle.current;
+  const retime = (timing: SubtitleTiming, slot: SubtitleSlot = "main") => {
+    const outside = (slot === "main" ? externalSubtitle : secondOutside).current;
     if (!outside) return;
     const next = { ...outside, timing };
-    setOutsideSubtitle(next);
-    setSubtitleDelay(0);
+    if (slot === "main") {
+      setOutsideSubtitle(next);
+      externalSubtitle.current = next;
+      setSubtitleDelay(0);
+    } else {
+      setOutsideSecond(next);
+      secondOutside.current = next;
+      setSecondDelay(0);
+    }
     rememberTiming(next, 0);
-    void showOutside(next).catch((error) => toast(describeError(error), "error"));
+    void showOutside(next, slot).catch((error) => toast(describeError(error), "error"));
   };
 
   const shiftAudio = (step: number) => {
@@ -2694,7 +2706,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     rememberSubtitles(languageCode(track.language), byUser, track);
   };
 
-  const applySubtitles = (bytes: ArrayBuffer, key: string, label: string, from: { language?: string; fps?: number; exact?: boolean } = {}) => {
+  const applySubtitles = (bytes: ArrayBuffer, key: string, label: string, from: { language?: string; fps?: number; exact?: boolean; slot?: SubtitleSlot } = {}) => {
     const text = decodeSubtitleBytes(bytes, from.language);
     const parsed = parseSubtitles(text);
     if (parsed.length === 0) {
@@ -2711,6 +2723,21 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       fps: from.fps ?? 0,
       exact: from.exact === true || saved !== undefined,
     };
+    if (from.slot === "second") {
+      setSecondaryEmbedded(null);
+      setSecondaryCues([]);
+      setSecondary({ key, label });
+      setSecondDelay(saved?.delay ?? 0);
+      setMenu(null);
+      setOutsideSecond(outside);
+      secondOutside.current = outside;
+      if (from.language) rememberForTitle(session.title, { secondSubtitleLanguage: from.language });
+      void showOutside(outside, "second").catch((error) => {
+        clearSecondary();
+        toast(describeError(error), "error");
+      });
+      return;
+    }
     setEmbeddedSubtitle(null);
     setCues([]);
     setSubtitleKey(key);
@@ -2719,20 +2746,20 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     setMenu(null);
     setOutsideSubtitle(outside);
     externalSubtitle.current = outside;
-    void showOutside(outside).catch((error) => {
+    void showOutside(outside, "main").catch((error) => {
       setOutsideSubtitle(null);
       setSubtitleKey(null);
       toast(describeError(error), "error");
     });
   };
 
-  const loadTorrentSubtitle = async (option: SubtitleOption, byUser = true) => {
+  const loadTorrentSubtitle = async (option: SubtitleOption, byUser = true, slot: SubtitleSlot = "main") => {
     if (!source) return;
     try {
       const response = await fetch(await streamUrl(source.infoHash, option.file.index));
       if (!response.ok) throw new Error("file_unreadable");
-      applySubtitles(await response.arrayBuffer(), option.key, option.label, { language: option.languageCode ?? "", exact: true });
-      rememberSubtitles(option.languageCode, byUser);
+      applySubtitles(await response.arrayBuffer(), option.key, option.label, { language: option.languageCode ?? "", exact: true, slot });
+      if (slot === "main") rememberSubtitles(option.languageCode, byUser);
     } catch (error) {
       toast(describeError(error), "error");
     }
@@ -2743,7 +2770,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     try {
       const picked = await backend.pickFile({ title: t("player.subtitles.fileDialog"), filterName: t("common.subtitles"), extensions: ["srt", "ass", "ssa", "vtt"] });
       if (!picked) return;
-      applySubtitles(await backend.readFileBytes(picked), `disk:${baseName(picked)}`, baseName(picked));
+      applySubtitles(await backend.readFileBytes(picked), `disk:${baseName(picked)}`, baseName(picked), { slot: subtitleSlot });
     } catch (error) {
       toast(describeError(error), "error");
     }
@@ -2806,70 +2833,111 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     }
   };
 
-  const openOnlineSubtitle = async (item: Omit<KeptSubtitle, "at">) => {
+  const keptKey = (slot: SubtitleSlot) => (slot === "main" ? session.unitKey : `${session.unitKey}|second`);
+  const forgetKept = (slot: SubtitleSlot) => {
+    const { [keptKey(slot)]: forgotten, ...others } = useLibrary.getState().preferences[preferencesKey]?.onlineSubtitles ?? {};
+    if (forgotten) rememberForTitle(session.title, { onlineSubtitles: others });
+  };
+  const openOnlineSubtitle = async (item: Omit<KeptSubtitle, "at">, slot: SubtitleSlot = "main") => {
     const bytes = await backend.downloadOnlineSubtitle(onlineSubtitlesKey, item.fileId);
-    applySubtitles(bytes, `online:${item.fileId}`, item.label, { language: item.language, fps: item.fps, exact: item.exact });
+    applySubtitles(bytes, `online:${item.fileId}`, item.label, { language: item.language, fps: item.fps, exact: item.exact, slot });
   };
 
   const loadOnlineSubtitle = async (item: OnlineSubtitle) => {
     const chosen = { fileId: item.fileId, language: item.language, label: languageName(item.language, locale) || item.release, fps: item.fps, exact: item.hashMatch };
     try {
-      await openOnlineSubtitle(chosen);
-      rememberSubtitles(item.language, true);
+      await openOnlineSubtitle(chosen, subtitleSlot);
+      setOnlinePanel(false);
+      if (subtitleSlot === "main") rememberSubtitles(item.language, true);
       const kept = Object.entries(useLibrary.getState().preferences[preferencesKey]?.onlineSubtitles ?? {})
         .sort(([, a], [, b]) => b.at - a.at)
         .slice(0, keptOnlineSubtitles - 1);
-      rememberForTitle(session.title, { onlineSubtitles: { ...Object.fromEntries(kept), [session.unitKey]: { ...chosen, at: Date.now() } } });
-      setOnlinePanel(false);
+      rememberForTitle(session.title, { onlineSubtitles: { ...Object.fromEntries(kept), [keptKey(subtitleSlot)]: { ...chosen, at: Date.now() } } });
     } catch (error) {
       toast(onlineError(error), "error");
     }
   };
 
   const originalSound = (media.tracks?.audio ?? []).filter((track) => !track.externalFile).findIndex((track) => originalLanguage !== "" && languageCode(track.language) === originalLanguage);
-  const outsideJob = useMemo(() => {
-    if (!outsideSubtitle || !source) return null;
+  const jobOf = (outside: OutsideSubtitle | null) =>
+    !outside || !source
+      ? null
+      : {
+          key: `${source.infoHash}:${source.fileIndex}|${outside.key}`,
+          infoHash: source.infoHash,
+          fileIndex: source.fileIndex,
+          // A voice-over starts after the words it translates; the original sound is what subtitles are timed to.
+          track: Math.max(0, originalSound),
+          lines: spokenLines(outside.cues),
+          expected: scaleBetween(outside.fps, filmFps),
+        };
+  const mainJob = useMemo(() => jobOf(outsideSubtitle), [outsideSubtitle?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
+  const secondJob = useMemo(() => jobOf(outsideSecond), [outsideSecond?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
+  const syncOptions = (slot: SubtitleSlot) => {
+    const shownOutside = slot === "main" ? outsideSubtitle : outsideSecond;
     return {
-      key: `${source.infoHash}:${source.fileIndex}|${outsideSubtitle.key}`,
-      infoHash: source.infoHash,
-      fileIndex: source.fileIndex,
-      // A voice-over starts after the words it translates; the original sound is what subtitles are timed to.
-      track: Math.max(0, originalSound),
-      lines: spokenLines(outsideSubtitle.cues),
-      expected: scaleBetween(outsideSubtitle.fps, filmFps),
+      job: metadataReady ? (slot === "main" ? mainJob : secondJob) : null,
+      automatic: shownOutside !== null && !shownOutside.exact,
+      filmSeconds: filmLength,
+      complete: fileProgress(torrent, source?.fileIndex ?? 0) >= 1,
+      buffered,
+      onFit: (timing: SubtitleTiming, byHand: boolean) => {
+        const outside = (slot === "main" ? externalSubtitle : secondOutside).current;
+        if (!outside) return;
+        const delay = slot === "main" ? subtitleDelay : secondDelay;
+        const now = (filmTime() - outside.timing.shift) / outside.timing.scale;
+        const moved = filmTimeOf(timing, now) - (filmTimeOf(outside.timing, now) + delay);
+        const sameSpeed = Math.abs(timing.scale - outside.timing.scale) < 1e-6;
+        if (sameSpeed && Math.abs(moved) < noticedShiftSeconds) {
+          if (byHand) showHint(t("player.sync.already"));
+          return;
+        }
+        const before = outside.timing;
+        retime(timing, slot);
+        toast(sameSpeed ? t("player.sync.done", { value: formatDelay(Math.round(moved * 10) / 10) }) : t("player.sync.doneSpeed"), "success", {
+          label: t("player.sync.undo"),
+          run: () => {
+            if ((slot === "main" ? externalSubtitle : secondOutside).current?.key !== outside.key) return;
+            retime(before, slot);
+            (slot === "main" ? setSubtitleDelay : setSecondDelay)(delay);
+          },
+        });
+      },
+      onGiveUp: (state: "short" | "unsure", byHand: boolean) => {
+        if (byHand) toast(t(state === "short" ? "player.sync.short" : "player.sync.unsure"), "info");
+        else if (state === "unsure") toast(t("player.sync.unsure"), "info", { label: t("player.align.open"), run: () => setAligner(slot) });
+      },
     };
-  }, [outsideSubtitle?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
-  const subtitleSync = useSubtitleSync({
-    job: metadataReady ? outsideJob : null,
-    automatic: outsideSubtitle !== null && !outsideSubtitle.exact,
-    filmSeconds: filmLength,
-    complete: fileProgress(torrent, source?.fileIndex ?? 0) >= 1,
-    buffered,
-    onFit: (timing, byHand) => {
-      const outside = externalSubtitle.current;
-      if (!outside) return;
-      const now = (filmTime() - outside.timing.shift) / outside.timing.scale;
-      const moved = filmTimeOf(timing, now) - (filmTimeOf(outside.timing, now) + subtitleDelay);
-      const sameSpeed = Math.abs(timing.scale - outside.timing.scale) < 1e-6;
-      if (sameSpeed && Math.abs(moved) < noticedShiftSeconds) {
-        if (byHand) showHint(t("player.sync.already"));
-        return;
-      }
-      const before = { timing: outside.timing, delay: subtitleDelay };
-      retime(timing);
-      toast(sameSpeed ? t("player.sync.done", { value: formatDelay(Math.round(moved * 10) / 10) }) : t("player.sync.doneSpeed"), "success", {
-        label: t("player.sync.undo"),
-        run: () => {
-          retime(before.timing);
-          setSubtitleDelay(before.delay);
-        },
-      });
+  };
+  const syncs = { main: useSubtitleSync(syncOptions("main")), second: useSubtitleSync(syncOptions("second")) };
+
+  const dualLayout = useMemo(() => dualLayoutOf(settings.dualSubtitles), [settings.dualSubtitles]);
+  const mainTrack = embeddedSubtitle !== null ? media.tracks?.subtitles[embeddedSubtitle] : undefined;
+  const mainIsPicture = usingMpv && mainTrack !== undefined && !mainTrack.isText;
+  const mainIsStyled = usingMpv && (outsideSubtitle ? /^\[script info\]/im.test(outsideSubtitle.text) : mainTrack?.codec === "ass");
+  // Lines of a designed subtitle stand all over the film and pictures have no text: those mpv has to draw itself.
+  const mainByMpv = usingMpv && (secondary === null || mini || mainIsPicture || (mainIsStyled && dualLayout.keepStyle));
+  const shownLayout = mainByMpv && dualLayout.mainEdge === dualLayout.secondEdge ? { ...dualLayout, mainEdge: "bottom" as const, secondEdge: "top" as const } : dualLayout;
+  const lineLooks: Record<SubtitleSlot, LineLook> = {
+    main: { scale: settings.subtitleScale, color: subtitleColors[settings.subtitleColor], font: subtitleFonts[settings.subtitleFont].css, background: settings.subtitleBackground },
+    second: {
+      scale: settings.subtitleScale * dualLayout.secondScale,
+      color: subtitleColors[dualLayout.secondColor],
+      font: subtitleFonts[settings.subtitleFont].css,
+      background: dualLayout.secondBackground,
     },
-    onGiveUp: (state, byHand) => {
-      if (byHand) toast(t(state === "short" ? "player.sync.short" : "player.sync.unsure"), "info");
-      else if (state === "unsure") toast(t("player.sync.unsure"), "info", { label: t("player.align.open"), run: () => setAlignerShown(true) });
-    },
-  });
+  };
+  useEffect(() => {
+    if (!usingMpv) return;
+    void mpv.set("sub-visibility", mainByMpv).catch(() => undefined);
+    void mpv.set("secondary-sub-visibility", false).catch(() => undefined);
+  }, [usingMpv, mainByMpv, generation]);
+  useEffect(() => {
+    // Kinuza fell back to its own player in the middle of a film: the lines mpv timed until now are timed here.
+    if (usingMpv || mpvChoice.mode !== "unavailable") return;
+    if (externalSubtitle.current) void showOutside(externalSubtitle.current, "main");
+    if (secondOutside.current) void showOutside(secondOutside.current, "second");
+  }, [usingMpv, mpvChoice.mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const disableSubtitles = () => {
     setOutsideSubtitle(null);
@@ -3161,6 +3229,16 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     const kept = preferences?.onlineSubtitles?.[session.unitKey];
     if (kept) void openOnlineSubtitle(kept).catch(() => chooseByLanguage());
     else chooseByLanguage();
+    const keptSecond = preferences?.onlineSubtitles?.[keptKey("second")];
+    if (keptSecond) {
+      void openOnlineSubtitle(keptSecond, "second").catch(() => undefined);
+      return;
+    }
+    const second = preferences?.secondSubtitleLanguage;
+    const track = second ? (media.tracks?.subtitles ?? []).find((item) => item.isText && languageCode(item.language) === second && !showsSignsOnly(item)) : undefined;
+    const file = second && !track ? subtitleOptions.find((option) => option.languageCode === second) : undefined;
+    if (track) chooseSecondaryEmbedded(track, false);
+    else if (file) void loadTorrentSubtitle(file, false, "second");
   }, [metadataReady, media.tracks, media.ffmpegInstalled, audioTrack, subtitleOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chooseByLanguage = () => {
@@ -3635,6 +3713,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       ? `${episodeText(session.season, session.episode)}${session.episodeName ? ` — ${session.episodeName}` : ""}`
       : session.title.year;
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
+  const onSecond = subtitleSlot === "second";
+  const shownKey = onSecond ? (secondary?.key ?? null) : subtitleKey;
+  const shownOutside = onSecond ? outsideSecond : outsideSubtitle;
+  const shownDelay = onSecond ? secondDelay : subtitleDelay;
+  const alignedSubtitle = aligner === "second" ? outsideSecond : outsideSubtitle;
   const subtitleStyle = {
     fontSize: `${settings.subtitleScale}em`,
     fontFamily: subtitleFonts[settings.subtitleFont].css,
@@ -3709,18 +3792,21 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         />
       )}
 
-      {subtitleText && (
+      {secondary === null && subtitleText && (
         <div className={`player__subtitle player__subtitle--${settings.subtitleBackground}`} style={subtitleStyle}>
           <span>{subtitleText}</span>
         </div>
       )}
-      {secondaryText && (
-        <div
-          className={`player__subtitle player__subtitle--secondary player__subtitle--${settings.subtitleBackground}`}
-          style={{ fontSize: `${settings.subtitleScale * 0.85}em`, fontFamily: subtitleFonts[settings.subtitleFont].css }}
-        >
-          <span>{secondaryText}</span>
-        </div>
+      {secondary !== null && !mini && (
+        <SubtitleLayer
+          main={mainByMpv ? "" : usingMpv ? mpvTexts.main : subtitleText}
+          second={usingMpv ? mpvTexts.second : secondaryText}
+          mainDrawn={!mainByMpv && subtitleKey !== null}
+          looks={lineLooks}
+          layout={shownLayout}
+          editing={editorShown}
+          onLayout={(layout) => settings.patch({ dualSubtitles: layout })}
+        />
       )}
 
       {askStill && (
@@ -3911,14 +3997,35 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         </div>
       )}
 
-      {alignerShown && outsideSubtitle && (
+      {editorShown && secondary !== null && (
+        <SubtitleEditor
+          layout={dualLayout}
+          look={{ scale: settings.subtitleScale, color: settings.subtitleColor, background: settings.subtitleBackground }}
+          colors={subtitleColors}
+          styled={mainIsStyled}
+          delays={{ main: formatDelay(subtitleDelay), second: formatDelay(secondDelay) }}
+          onLayout={(layout) => settings.patch({ dualSubtitles: layout })}
+          onLook={(change) =>
+            settings.patch({
+              ...(change.scale !== undefined ? { subtitleScale: change.scale } : {}),
+              ...(change.color ? { subtitleColor: change.color } : {}),
+              ...(change.background ? { subtitleBackground: change.background } : {}),
+            })
+          }
+          onDelay={(slot, step) => shiftSubtitles(step, slot)}
+          onClose={() => setEditorShown(false)}
+        />
+      )}
+
+      {aligner && alignedSubtitle && (
         <SubtitleAligner
-          cues={outsideSubtitle.cues}
-          timing={{ ...outsideSubtitle.timing, shift: outsideSubtitle.timing.shift + subtitleDelay }}
+          key={aligner}
+          cues={alignedSubtitle.cues}
+          timing={{ ...alignedSubtitle.timing, shift: alignedSubtitle.timing.shift + (aligner === "main" ? subtitleDelay : secondDelay) }}
           time={filmTime}
           filmFps={filmFps}
-          onTiming={retime}
-          onClose={() => setAlignerShown(false)}
+          onTiming={(timing) => retime(timing, aligner)}
+          onClose={() => setAligner(null)}
         />
       )}
 
@@ -3968,7 +4075,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                   .map((item) => (
                     <button
                       key={item.fileId}
-                      className={`player__panel-item ${subtitleKey === `online:${item.fileId}` ? "is-chosen" : ""}`}
+                      className={`player__panel-item ${(subtitleSlot === "second" ? secondary?.key : subtitleKey) === `online:${item.fileId}` ? "is-chosen" : ""}`}
                       onClick={() => void loadOnlineSubtitle(item)}
                     >
                       <span className="player__panel-release">{item.release || t("player.subtitles.online.unnamed")}</span>
@@ -4177,7 +4284,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
 
           <div className="player__spacer" />
 
-          <button className={`player__button ${cues.length > 0 || (usingMpv && subtitleKey !== null) ? "is-on" : ""}`} aria-label={t("common.subtitles")} title={`${t("common.subtitles")} (C)`} data-menu-toggle onClick={() => setMenu(menu === "subtitles" ? null : "subtitles")}>
+          <button className={`player__button ${cues.length > 0 || (usingMpv && subtitleKey !== null) ? "is-on" : ""}`} aria-label={t("common.subtitles")} title={`${t("common.subtitles")} (C)`} data-menu-toggle onClick={() => { setSubtitleSlot("main"); setMenu(menu === "subtitles" ? null : "subtitles"); }}>
             <Captions size={20} />
           </button>
           <button
@@ -4425,9 +4532,16 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         )}
         {menu === "subtitles" && (
           <div className="player__menu player__menu--wide">
-            <h3>{t("common.subtitles")}</h3>
-            <TrackRow lead={<CaptionsOff size={17} />} name={t("player.subtitles.off")} on={subtitleKey === null} onClick={disableSubtitles} />
-            {(media.tracks?.subtitles ?? []).filter(showable).map((track) => {
+            <div className="player__menu-tabs" role="tablist" aria-label={t("common.subtitles")}>
+              {(["main", "second"] as const).map((slot) => (
+                <button key={slot} role="tab" aria-selected={subtitleSlot === slot} className={subtitleSlot === slot ? "is-active" : ""} onClick={() => setSubtitleSlot(slot)}>
+                  {t(slot === "main" ? "common.subtitles" : "player.subtitles.secondary")}
+                  {slot === "second" && secondary !== null && <i aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+            <TrackRow lead={<CaptionsOff size={17} />} name={t("player.subtitles.off")} on={shownKey === null} onClick={onSecond ? clearSecondary : disableSubtitles} />
+            {(media.tracks?.subtitles ?? []).filter(onSecond ? (track) => track.isText : showable).map((track) => {
               const face = subtitleFace(track, locale);
               return (
                 <TrackRow
@@ -4436,8 +4550,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                   name={face.name}
                   note={face.note}
                   title={track.title}
-                  on={subtitleKey === `embedded:${track.index}`}
-                  onClick={() => selectEmbeddedSubtitle(track, true)}
+                  on={shownKey === `embedded:${track.index}`}
+                  onClick={() => (onSecond ? chooseSecondaryEmbedded(track) : selectEmbeddedSubtitle(track, true))}
                 />
               );
             })}
@@ -4450,16 +4564,16 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                   name={face.name}
                   note={face.note}
                   title={baseName(option.file.path)}
-                  on={subtitleKey === option.key}
-                  onClick={() => void loadTorrentSubtitle(option)}
+                  on={shownKey === option.key}
+                  onClick={() => void loadTorrentSubtitle(option, true, subtitleSlot)}
                 />
               );
             })}
-            {subtitleKey !== null && (subtitleKey.startsWith("disk:") || subtitleKey.startsWith("online:")) && (
+            {shownKey !== null && (shownKey.startsWith("disk:") || shownKey.startsWith("online:")) && (
               <TrackRow
                 lead={<FileText size={16} />}
-                name={subtitleLabel}
-                note={t(subtitleKey.startsWith("disk:") ? "player.track.fromDisk" : "player.track.fromInternet")}
+                name={onSecond ? (secondary?.label ?? "") : subtitleLabel}
+                note={t(shownKey.startsWith("disk:") ? "player.track.fromDisk" : "player.track.fromInternet")}
                 on
               />
             )}
@@ -4473,94 +4587,75 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                 onClick={() => void findOnlineSubtitles()}
               />
             )}
-            {subtitleKey !== null && (
+            {shownKey !== null && (
               <>
-              <h3>{t("player.delay.subtitles")}</h3>
-              <div className="player__menu-row player__delay">
-                <button className="chip" aria-label={t("player.delay.leapEarlier")} title={t("player.delay.leapEarlier")} onClick={() => shiftSubtitles(-delayLeapSeconds)}>
-                  −1
-                </button>
-                <button className="chip" aria-label={t("player.delay.earlier")} title={t("player.delay.earlier")} onClick={() => shiftSubtitles(-delayStepSeconds)}>
-                  −
-                </button>
-                <span>{formatDelay(subtitleDelay)}</span>
-                <button className="chip" aria-label={t("player.delay.later")} title={t("player.delay.later")} onClick={() => shiftSubtitles(delayStepSeconds)}>
-                  +
-                </button>
-                <button className="chip" aria-label={t("player.delay.leapLater")} title={t("player.delay.leapLater")} onClick={() => shiftSubtitles(delayLeapSeconds)}>
-                  +1
-                </button>
-                {subtitleDelay !== 0 && (
-                  <button className="chip" onClick={() => shiftSubtitles(0)}>
-                    {t("player.delay.reset")}
+                <h3>{t("player.delay.subtitles")}</h3>
+                <div className="player__menu-row player__delay">
+                  <button className="chip" aria-label={t("player.delay.leapEarlier")} title={t("player.delay.leapEarlier")} onClick={() => shiftSubtitles(-delayLeapSeconds, subtitleSlot)}>
+                    −1
                   </button>
-                )}
-              </div>
-              {outsideSubtitle && (
-                <>
-                  <TrackRow
-                    lead={subtitleSync.state === "listening" ? <LoaderCircle size={16} className="spin" /> : <AudioLines size={16} />}
-                    name={t("player.sync.run")}
-                    note={t(
-                      subtitleSync.state === "listening"
-                        ? "player.sync.listening"
-                        : isAsWritten(outsideSubtitle.timing)
-                          ? "player.sync.note"
-                          : outsideSubtitle.timing.scale === 1
-                            ? "player.sync.moved"
-                            : "player.sync.movedSpeed",
+                  <button className="chip" aria-label={t("player.delay.earlier")} title={t("player.delay.earlier")} onClick={() => shiftSubtitles(-delayStepSeconds, subtitleSlot)}>
+                    −
+                  </button>
+                  <span>{formatDelay(shownDelay)}</span>
+                  <button className="chip" aria-label={t("player.delay.later")} title={t("player.delay.later")} onClick={() => shiftSubtitles(delayStepSeconds, subtitleSlot)}>
+                    +
+                  </button>
+                  <button className="chip" aria-label={t("player.delay.leapLater")} title={t("player.delay.leapLater")} onClick={() => shiftSubtitles(delayLeapSeconds, subtitleSlot)}>
+                    +1
+                  </button>
+                  {shownDelay !== 0 && (
+                    <button className="chip" onClick={() => shiftSubtitles(0, subtitleSlot)}>
+                      {t("player.delay.reset")}
+                    </button>
+                  )}
+                </div>
+                {shownOutside && (
+                  <>
+                    <TrackRow
+                      lead={syncs[subtitleSlot].state === "listening" ? <LoaderCircle size={16} className="spin" /> : <AudioLines size={16} />}
+                      name={t("player.sync.run")}
+                      note={t(
+                        syncs[subtitleSlot].state === "listening"
+                          ? "player.sync.listening"
+                          : isAsWritten(shownOutside.timing)
+                            ? "player.sync.note"
+                            : shownOutside.timing.scale === 1
+                              ? "player.sync.moved"
+                              : "player.sync.movedSpeed",
+                      )}
+                      onClick={syncs[subtitleSlot].run}
+                    />
+                    <TrackRow
+                      lead={<Ear size={16} />}
+                      name={t("player.align.title")}
+                      note={t("player.align.note")}
+                      onClick={() => {
+                        setMenu(null);
+                        setAligner(subtitleSlot);
+                      }}
+                    />
+                    {!isAsWritten(shownOutside.timing) && (
+                      <TrackRow lead={<RotateCcw size={16} />} name={t("player.sync.reset")} onClick={() => retime(asWritten, subtitleSlot)} />
                     )}
-                    onClick={subtitleSync.run}
-                  />
-                  <TrackRow
-                    lead={<Ear size={16} />}
-                    name={t("player.align.title")}
-                    note={t("player.align.note")}
-                    onClick={() => {
-                      setMenu(null);
-                      setAlignerShown(true);
-                    }}
-                  />
-                  {!isAsWritten(outsideSubtitle.timing) && <TrackRow lead={<RotateCcw size={16} />} name={t("player.sync.reset")} onClick={() => retime(asWritten)} />}
-                </>
-              )}
+                  </>
+                )}
               </>
             )}
-            {((media.tracks?.subtitles ?? []).some((track) => track.isText) || (!usingMpv && subtitleOptions.length > 0)) && (
+            {secondary !== null && (
+              <TrackRow
+                lead={<Rows2 size={16} />}
+                name={t("player.dual.title")}
+                note={t("player.dual.note")}
+                accent
+                onClick={() => {
+                  setMenu(null);
+                  setEditorShown(true);
+                }}
+              />
+            )}
+            {!onSecond && (
               <>
-                <h3>{t("player.subtitles.secondary")}</h3>
-                <TrackRow lead={<CaptionsOff size={17} />} name={t("player.subtitles.off")} on={secondary === null} onClick={clearSecondary} />
-                {(media.tracks?.subtitles ?? [])
-                  .filter((track) => track.isText)
-                  .map((track) => {
-                    const face = subtitleFace(track, locale);
-                    return (
-                      <TrackRow
-                        key={`second:${track.index}`}
-                        lead={<LanguageFlag code={face.code} />}
-                        name={face.name}
-                        note={face.note}
-                        on={secondary?.key === `embedded:${track.index}`}
-                        onClick={() => chooseSecondaryEmbedded(track)}
-                      />
-                    );
-                  })}
-                {!usingMpv &&
-                  subtitleOptions.map((option) => {
-                    const face = subtitleFileFace(option, option.file.path, videoPath, locale);
-                    return (
-                      <TrackRow
-                        key={`second:${option.key}`}
-                        lead={<LanguageFlag code={face.code} />}
-                        name={face.name}
-                        note={face.note}
-                        on={secondary?.key === option.key}
-                        onClick={() => void chooseSecondaryFile(option)}
-                      />
-                    );
-                  })}
-              </>
-            )}
             <h3>{t("player.subtitles.look")}</h3>
             <div className="player__menu-row player__menu-row--wrap">
               {(["outline", "shadow", "box"] as const).map((background) => (
@@ -4595,6 +4690,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                 </button>
               ))}
             </div>
+              </>
+            )}
           </div>
         )}
       </div>

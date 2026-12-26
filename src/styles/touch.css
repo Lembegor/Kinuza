@@ -183,6 +183,17 @@ html.is-android *:not(.trailer) {
     transform: scale(1.35);
   }
 
+  .chip--swatch {
+    width: 34px;
+    min-height: 34px;
+    height: 34px !important;
+  }
+
+  .subs-editor__line .chip:not(.chip--swatch) {
+    min-width: 38px;
+    min-height: 40px;
+  }
+
   /* The empty shade around the buttons is still the picture: swipes and taps there reach it. */
   .player.is-full:not(.is-idle) .player__top,
   .player.is-full:not(.is-idle) .player__title,
@@ -269,6 +280,27 @@ html.is-android *:not(.trailer) {
   .toasts {
     bottom: calc(var(--tabbar-height) + 16px);
   }
+}
+
+@media (hover: none) and (max-width: 860px) {
+  .subs-editor__presets {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .subs-editor__lines {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The strips of a phone-shaped window hold the bars, not the subtitles. */
+html.is-android .subs {
+  --subs-low: calc(40px + var(--safe-bottom));
+  --subs-high: calc(20px + var(--safe-top));
+}
+
+html.is-android .player:not(.is-idle) .subs {
+  --subs-low: calc(138px + var(--safe-bottom));
+  --subs-high: calc(92px + var(--safe-top));
 }
 
 html.is-android .player__menu-row {

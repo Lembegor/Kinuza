@@ -30,6 +30,8 @@ const pictureCheckMs = 2500;
 const cacheWaitSteps = [2, 4, 7, 10];
 const stallAfterSeekMs = 5000;
 const subtitleOpensMs = 3000;
+/** Subtitles stored as pictures have no text to place or to translate. */
+const pictureSubtitles = new Set(["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]);
 
 function pictureShown(): boolean {
   return document.documentElement.classList.contains("is-mpv-picture");
@@ -49,6 +51,7 @@ export class MpvVideo {
   handlers: Partial<MediaHandlers> = {};
   onTracksChanged: (() => void) | null = null;
   onFileLoaded: (() => void) | null = null;
+  onSubtitleText: ((slot: "main" | "second", text: string) => void) | null = null;
   bufferedRanges: { start: number; end: number }[] = [];
   trackList: MpvTrack[] = [];
   chapterList: MpvChapter[] = [];
@@ -233,7 +236,7 @@ export class MpvVideo {
         title: track.title ?? "",
         isDefault: track.default ?? false,
         isForced: track.forced ?? false,
-        isText: true,
+        isText: !pictureSubtitles.has(track.codec ?? ""),
       })),
       chapters,
       duration: Number.isFinite(this.length) ? this.length : 0,
@@ -439,6 +442,10 @@ export class MpvVideo {
         this.handlers.onProgress?.();
         break;
       }
+      case "sub-text":
+      case "secondary-sub-text":
+        this.onSubtitleText?.(event.name === "sub-text" ? "main" : "second", typeof data === "string" ? data.trim() : "");
+        break;
       case "track-list":
         this.trackList = Array.isArray(data) ? (data as MpvTrack[]) : [];
         this.onTracksChanged?.();

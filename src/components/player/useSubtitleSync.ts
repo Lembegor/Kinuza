@@ -43,7 +43,7 @@ export function useSubtitleSync(options: Options): { state: SyncState; run: () =
   const { job, automatic, complete, buffered } = options;
   const [state, setState] = useState<SyncState>("idle");
   const here = useRef<{ film: string; ranges: TimeRange[] }>({ film: "", ranges: [] });
-  const heard = useRef({ key: "", seconds: 0, tries: 0, settled: false, busy: false, again: false });
+  const heard = useRef({ key: "", seconds: 0, tries: 0, settled: false, busy: false });
 
   const film = job ? `${job.infoHash}:${job.fileIndex}` : "";
   if (here.current.film !== film) here.current = { film, ranges: [] };
@@ -51,6 +51,7 @@ export function useSubtitleSync(options: Options): { state: SyncState; run: () =
     if (film) here.current.ranges = addRanges(here.current.ranges, buffered);
   }, [film, buffered]);
 
+  const listenAgain = useRef<(byHand: boolean) => Promise<void>>(async () => undefined);
   const listen = useCallback(async (byHand: boolean) => {
     const { job: asked, complete: whole, filmSeconds } = latest.current;
     const length = filmSeconds();
@@ -83,12 +84,16 @@ export function useSubtitleSync(options: Options): { state: SyncState; run: () =
       if (byHand || heard.current.settled) latest.current.onGiveUp(outcome, byHand);
     } finally {
       heard.current.busy = false;
+      // Another subtitle was chosen meanwhile and has been waiting for this one.
+      if (!current() && latest.current.job && latest.current.automatic) void listenAgain.current(false);
     }
   }, []);
 
+  listenAgain.current = listen;
+
   const key = job?.key ?? "";
   useEffect(() => {
-    heard.current = { key, seconds: 0, tries: 0, settled: false, busy: heard.current.busy, again: false };
+    heard.current = { key, seconds: 0, tries: 0, settled: false, busy: heard.current.busy };
     setState("idle");
     if (!key || !automatic) return;
     const first = setTimeout(() => void listen(false), firstTryMs);
