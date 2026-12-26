@@ -6,11 +6,21 @@ export interface Cue {
   text: string;
 }
 
-export function decodeSubtitleBytes(bytes: ArrayBuffer): string {
+/** What subtitles of a language were saved in before UTF-8. */
+const oldEncodings: Record<string, string> = {
+  pl: "windows-1250", cs: "windows-1250", sk: "windows-1250", hu: "windows-1250", sl: "windows-1250", hr: "windows-1250", ro: "windows-1250",
+  en: "windows-1252", de: "windows-1252", fr: "windows-1252", es: "windows-1252", it: "windows-1252", pt: "windows-1252", nl: "windows-1252",
+  sv: "windows-1252", no: "windows-1252", da: "windows-1252", fi: "windows-1252", el: "windows-1253", tr: "windows-1254", he: "windows-1255", ar: "windows-1256",
+};
+
+export function decodeSubtitleBytes(bytes: ArrayBuffer, language = ""): string {
+  const head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+  if (head[0] === 0xff && head[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (head[0] === 0xfe && head[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return new TextDecoder("windows-1251").decode(bytes);
+    return new TextDecoder(oldEncodings[language] ?? "windows-1251").decode(bytes);
   }
 }
 

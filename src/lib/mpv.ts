@@ -19,6 +19,8 @@ export interface MpvTrack {
   external?: boolean;
   "external-filename"?: string;
   selected?: boolean;
+  /** 0 for the main subtitle, 1 for the second one. */
+  "main-selection"?: number;
   "demux-channel-count"?: number;
   "demux-channels"?: string;
 }
@@ -53,7 +55,7 @@ export const mpv = {
   command: (...command: unknown[]) => invoke<void>("mpv_command", { command }),
   set: (name: string, value: unknown) => invoke<void>("mpv_set", { name, value }),
   place: (x: number, y: number, width: number, height: number) => invoke<void>("mpv_place", { x, y, width, height }),
-  addSubtitleText: (text: string, title: string) => invoke<void>("mpv_add_subtitle_text", { text, title }),
+  addSubtitleText: (text: string, title: string, select: boolean) => invoke<string>("mpv_add_subtitle_text", { text, title, select }),
   upscale: (level: AnimeUpscale) => invoke<void>("mpv_upscale", { level }),
   audioFilter: (mode: AudioMode, stretch = 1) => invoke<void>("mpv_audio_filter", { mode, stretch: stretch === 1 ? null : stretch }),
   stats: (names?: string[]) => invoke<Record<string, unknown>>("mpv_stats", { names: names ?? null }),

@@ -29,6 +29,7 @@ const seekGiveUpMs = 5000;
 const pictureCheckMs = 2500;
 const cacheWaitSteps = [2, 4, 7, 10];
 const stallAfterSeekMs = 5000;
+const subtitleOpensMs = 3000;
 
 function pictureShown(): boolean {
   return document.documentElement.classList.contains("is-mpv-picture");
@@ -249,11 +250,24 @@ export class MpvVideo {
   }
 
   selectedSubtitle(): SelectedSubtitle {
-    const selected = this.trackList.find((track) => track.type === "sub" && track.selected);
+    const selected = this.trackList.find((track) => track.type === "sub" && track.selected && track["main-selection"] !== 1);
     if (!selected) return { kind: "none" };
     if (selected.external) return { kind: "external" };
     const index = this.trackList.filter((track) => track.type === "sub" && !track.external).indexOf(selected);
     return index >= 0 ? { kind: "internal", index } : { kind: "none" };
+  }
+
+  /** Adds a subtitle from text and answers with its track number once mpv has opened it. */
+  async addSubtitle(text: string, title: string, select: boolean): Promise<number | null> {
+    const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+    const path = plain(await mpv.addSubtitleText(text, title, select));
+    const startedAt = performance.now();
+    for (;;) {
+      const track = this.trackList.find((item) => item.type === "sub" && item["external-filename"] && plain(item["external-filename"]) === path);
+      if (track) return track.id;
+      if (performance.now() - startedAt > subtitleOpensMs) return null;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
   }
 
   private restart(): boolean {

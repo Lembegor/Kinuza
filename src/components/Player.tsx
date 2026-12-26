@@ -8,6 +8,7 @@ import {
   Camera,
   Captions,
   CaptionsOff,
+  Ear,
   Check,
   Download,
   ExternalLink,
@@ -69,6 +70,7 @@ import {
   type Cue,
   type SubtitleLabel,
 } from "../lib/subtitles";
+import { asWritten, filmTimeOf, isAsWritten, retimeSubtitles, sameRate, scaleBetween, spokenLines, type SubtitleTiming } from "../lib/subtitleTiming";
 import { imageUrl, tmdb, type Episode } from "../lib/tmdb";
 import { useAsync } from "../lib/useAsync";
 import { pickInitialSource, sortSources } from "../lib/sources";
@@ -95,6 +97,8 @@ import { warmFile } from "../state/warmup";
 import { placementFor, usePlayerPlacement, type Placement } from "../state/playerPlacement";
 import { usePlayerHost } from "./player/usePlayerHost";
 import { LevelGauge, type LevelGaugeHandle } from "./player/LevelGauge";
+import { SubtitleAligner } from "./player/SubtitleAligner";
+import { useSubtitleSync } from "./player/useSubtitleSync";
 import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
 import { cutName, pictureBadge, pictureMarks, releaseCut, sourceName, voiceGroups } from "../lib/releaseNames";
@@ -114,6 +118,7 @@ import {
   type TrackGuess,
   type VoiceLike,
 } from "../lib/trackNames";
+import type { KeptSubtitle } from "../lib/account";
 import { audioWish, subtitleWish, wantedAudioLanguage } from "../lib/voicePreference";
 import { autoPlay, choosePick, commitPick, healthOf, inspectPick, requestPick, useAutoPick, type PickCandidate, type PickTarget } from "../state/autoPick";
 import { sourceNames } from "../lib/trackers";
@@ -185,6 +190,10 @@ const onlineLanguagesAsked = 6;
 const convertedVideoCodecs = new Set(["mpeg4", "msmpeg4v2", "msmpeg4v3", "mpeg2video", "mpeg1video", "wmv1", "wmv2", "wmv3", "vc1", "rv30", "rv40", "flv1", "h263", "theora"]);
 
 const delayStepSeconds = 0.1;
+const delayLeapSeconds = 1;
+const keptTimings = 12;
+const keptOnlineSubtitles = 30;
+const noticedShiftSeconds = 0.15;
 const longestDelaySeconds = 600;
 const skipOfferEndsSeconds = 2;
 const skipOfferShownMs = 6000;
@@ -409,6 +418,20 @@ type VideoWithExtras = HTMLVideoElement & {
   audioTracks?: ArrayLike<AudioTrackLike>;
   webkitAudioDecodedByteCount?: number;
 };
+
+/** A subtitle that came from outside the film: from the internet, the disk, another file of the torrent or the watch party. */
+interface OutsideSubtitle {
+  key: string;
+  label: string;
+  /** As it was written, before any timing. */
+  text: string;
+  cues: Cue[];
+  timing: SubtitleTiming;
+  /** Frames a second it was made for, 0 when unknown. */
+  fps: number;
+  /** Made for this very file, so there is nothing to fit. */
+  exact: boolean;
+}
 
 interface SubtitleOption extends SubtitleLabel {
   key: string;
@@ -936,7 +959,12 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   }, []);
   const originalSettled = !titleDetails.loading || originalWaitOver;
   const [startHeld, setStartHeld] = useState(false);
-  const externalSubtitle = useRef<{ path?: string; text?: string; title: string } | null>(null);
+  const [outsideSubtitle, setOutsideSubtitle] = useState<OutsideSubtitle | null>(null);
+  const externalSubtitle = useRef<OutsideSubtitle | null>(null);
+  externalSubtitle.current = outsideSubtitle;
+  const outsideTrack = useRef<number | null>(null);
+  const [filmFps, setFilmFps] = useState(0);
+  const [alignerShown, setAlignerShown] = useState(false);
   const [audioTrack, setAudioTrack] = useState<number | null>(null);
   const [convertedTrack, setConvertedTrack] = useState<number | null>(null);
   const [embeddedSubtitle, setEmbeddedSubtitle] = useState<number | null>(null);
@@ -2417,6 +2445,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           if (episodesShown) setEpisodesShown(false);
           else if (hotkeysShown) setHotkeysShown(false);
           else if (statsShown) setStatsShown(false);
+          else if (alignerShown) setAlignerShown(false);
           else if (onlinePanel) setOnlinePanel(false);
           else if (menu) setMenu(null);
           else if (fullscreen && !isAndroid) toggleFullscreen();
@@ -2446,7 +2475,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seekBy, seekTo, changeVolume, toggleFullscreen, toggleTheater, playNext, close, menu, fullscreen, wakeControls, rate, showHint, subtitleDelay, skippable, toggleMini, onlinePanel, hotkeysShown, statsShown, previousEpisode, episodesShown, placement, onPage, askStill, attended]);
+  }, [togglePlay, seekBy, seekTo, changeVolume, toggleFullscreen, toggleTheater, playNext, close, menu, fullscreen, wakeControls, rate, showHint, subtitleDelay, skippable, toggleMini, onlinePanel, alignerShown, hotkeysShown, statsShown, previousEpisode, episodesShown, placement, onPage, askStill, attended]);
 
 
   useEffect(() => {
@@ -2550,10 +2579,14 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       const id = mpvPlayer.video.audioId(audioTrack);
       if (id !== null) void mpv.set("aid", id).catch(() => undefined);
     }
+    outsideTrack.current = null;
+    void mpv
+      .stats(["container-fps"])
+      .then((stats) => setFilmFps(Number(stats["container-fps"]) || 0))
+      .catch(() => undefined);
     const external = externalSubtitle.current;
     if (external) {
-      const added = external.path ? mpv.command("sub-add", external.path, "select", external.title) : mpv.addSubtitleText(external.text ?? "", external.title);
-      void added.catch((error) => toast(describeError(error), "error"));
+      void showOutside(external).catch((error) => toast(describeError(error), "error"));
     } else if (embeddedSubtitle !== null) {
       void mpv.set("sid", mpvPlayer.video.subtitleId(embeddedSubtitle) ?? "no").catch(() => undefined);
     }
@@ -2579,7 +2612,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const rememberSubtitles = (language: string | null, byUser: boolean, track?: SubtitleTrackInfo) => {
     subtitlesDecided.current = true;
     if (!byUser || (!language && !track)) return;
+    const { [session.unitKey]: _forgotten, ...others } = useLibrary.getState().preferences[preferencesKey]?.onlineSubtitles ?? {};
     rememberForTitle(session.title, {
+      onlineSubtitles: others,
       ...(language ? { subtitleLanguage: language } : {}),
       subtitleTitle: track?.title ?? "",
       subtitleSigns: track ? showsSignsOnly(track) : false,
@@ -2588,11 +2623,45 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     if (chosenLanguage) useSettings.getState().patch({ lastSubtitles: { language: chosenLanguage, signs: track ? showsSignsOnly(track) : false } });
   };
 
+  /** The delay belongs to the subtitle: one from outside keeps its own, those in the file share the title's. */
+  const rememberTiming = (outside: OutsideSubtitle, delay: number) => {
+    if (!source) return;
+    const kept = Object.entries(useLibrary.getState().preferences[preferencesKey]?.subtitleTimings ?? {})
+      .filter(([key]) => key !== timingKey(outside.key))
+      .sort(([, a], [, b]) => b.at - a.at)
+      .slice(0, keptTimings - 1);
+    rememberForTitle(session.title, { subtitleTimings: { ...Object.fromEntries(kept), [timingKey(outside.key)]: { ...outside.timing, delay, at: Date.now() } } });
+  };
+  const timingKey = (key: string) => `${source?.infoHash.slice(0, 12)}:${source?.fileIndex}|${key}`;
+
   const shiftSubtitles = (step: number) => {
     const next = step === 0 ? 0 : clampDelay(subtitleDelay + step);
     setSubtitleDelay(next);
-    rememberForTitle(session.title, { subtitleDelay: next });
+    if (outsideSubtitle) rememberTiming(outsideSubtitle, next);
+    else rememberForTitle(session.title, { subtitleDelay: next });
     showHint(t("player.delay.subtitles.hint", { value: formatDelay(next) }));
+  };
+
+  /** Hands the subtitle over with its times moved, so that every player, a television and the watch party get the same. */
+  const showOutside = async (outside: OutsideSubtitle) => {
+    if (!usingMpv) {
+      setCues(outside.cues.map((cue) => ({ ...cue, start: filmTimeOf(outside.timing, cue.start), end: filmTimeOf(outside.timing, cue.end) })));
+      return;
+    }
+    const before = outsideTrack.current;
+    const id = await mpvPlayer.video.addSubtitle(retimeSubtitles(outside.text, outside.timing), outside.label, true);
+    outsideTrack.current = id;
+    if (before !== null && before !== id) void mpv.command("sub-remove", before).catch(() => undefined);
+  };
+
+  const retime = (timing: SubtitleTiming) => {
+    const outside = externalSubtitle.current;
+    if (!outside) return;
+    const next = { ...outside, timing };
+    setOutsideSubtitle(next);
+    setSubtitleDelay(0);
+    rememberTiming(next, 0);
+    void showOutside(next).catch((error) => toast(describeError(error), "error"));
   };
 
   const shiftAudio = (step: number) => {
@@ -2614,7 +2683,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
 
   const selectEmbeddedSubtitle = (track: SubtitleTrackInfo, byUser: boolean) => {
     setCues([]);
+    setOutsideSubtitle(null);
     externalSubtitle.current = null;
+    setSubtitleDelay(useLibrary.getState().preferences[preferencesKey]?.subtitleDelay ?? 0);
     if (usingMpv) void mpv.set("sid", mpvPlayer.video.subtitleId(track.index) ?? "no").catch((error) => toast(describeError(error), "error"));
     setEmbeddedSubtitle(track.index);
     setSubtitleKey(`embedded:${track.index}`);
@@ -2623,32 +2694,36 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     rememberSubtitles(languageCode(track.language), byUser, track);
   };
 
-  const applySubtitles = (bytes: ArrayBuffer, key: string, label: string) => {
-    const text = decodeSubtitleBytes(bytes);
+  const applySubtitles = (bytes: ArrayBuffer, key: string, label: string, from: { language?: string; fps?: number; exact?: boolean } = {}) => {
+    const text = decodeSubtitleBytes(bytes, from.language);
     const parsed = parseSubtitles(text);
     if (parsed.length === 0) {
       toast(t("player.subtitles.noneInFile"), "error");
       return;
     }
-    if (usingMpv) {
-      setEmbeddedSubtitle(null);
-      setCues([]);
-      setSubtitleKey(key);
-      setSubtitleLabel(label);
-      setMenu(null);
-      externalSubtitle.current = { text, title: label };
-      void mpv.addSubtitleText(text, label).catch((error) => {
-        externalSubtitle.current = null;
-        setSubtitleKey(null);
-        toast(describeError(error), "error");
-      });
-      return;
-    }
+    const saved = useLibrary.getState().preferences[preferencesKey]?.subtitleTimings?.[timingKey(key)];
+    const outside: OutsideSubtitle = {
+      key,
+      label,
+      text,
+      cues: parsed,
+      timing: saved ? { scale: saved.scale, shift: saved.shift } : asWritten,
+      fps: from.fps ?? 0,
+      exact: from.exact === true || saved !== undefined,
+    };
     setEmbeddedSubtitle(null);
-    setCues(parsed);
+    setCues([]);
     setSubtitleKey(key);
     setSubtitleLabel(label);
+    setSubtitleDelay(saved?.delay ?? 0);
     setMenu(null);
+    setOutsideSubtitle(outside);
+    externalSubtitle.current = outside;
+    void showOutside(outside).catch((error) => {
+      setOutsideSubtitle(null);
+      setSubtitleKey(null);
+      toast(describeError(error), "error");
+    });
   };
 
   const loadTorrentSubtitle = async (option: SubtitleOption, byUser = true) => {
@@ -2656,7 +2731,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     try {
       const response = await fetch(await streamUrl(source.infoHash, option.file.index));
       if (!response.ok) throw new Error("file_unreadable");
-      applySubtitles(await response.arrayBuffer(), option.key, option.label);
+      applySubtitles(await response.arrayBuffer(), option.key, option.label, { language: option.languageCode ?? "", exact: true });
       rememberSubtitles(option.languageCode, byUser);
     } catch (error) {
       toast(describeError(error), "error");
@@ -2668,23 +2743,13 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     try {
       const picked = await backend.pickFile({ title: t("player.subtitles.fileDialog"), filterName: t("common.subtitles"), extensions: ["srt", "ass", "ssa", "vtt"] });
       if (!picked) return;
-      if (usingMpv) {
-        await mpv.command("sub-add", picked, "select", baseName(picked));
-        externalSubtitle.current = { path: picked, title: baseName(picked) };
-        setEmbeddedSubtitle(null);
-        setCues([]);
-        setSubtitleKey(`disk:${picked}`);
-        setSubtitleLabel(baseName(picked));
-        setMenu(null);
-        return;
-      }
-      applySubtitles(await backend.readFileBytes(picked), `disk:${picked}`, baseName(picked));
+      applySubtitles(await backend.readFileBytes(picked), `disk:${baseName(picked)}`, baseName(picked));
     } catch (error) {
       toast(describeError(error), "error");
     }
   };
 
-  const [online, setOnline] = useState<{ loading: boolean; items: (OnlineSubtitle & { sameRelease: boolean })[] | null; error: string }>({
+  const [online, setOnline] = useState<{ loading: boolean; items: (OnlineSubtitle & { sameRelease: boolean; rate: boolean | null })[] | null; error: string }>({
     loading: false,
     items: null,
     error: "",
@@ -2720,13 +2785,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       });
       const playing = `${source.torrentName} ${source.fileName}`;
       const items = found
-        .map((item) => ({ ...item, shared: releaseFit(item.release, playing) }))
+        .map((item) => ({ ...item, shared: releaseFit(item.release, playing), rate: sameRate(item.fps, filmFps) }))
         .sort(
           (a, b) =>
             Number(b.hashMatch) - Number(a.hashMatch) ||
-            Number(b.shared >= sameReleaseFit) - Number(a.shared >= sameReleaseFit) ||
             languages.indexOf(a.language) - languages.indexOf(b.language) ||
+            // A machine's translation and one part of a film cut in two are for when there is nothing else.
+            Number(a.machineTranslated || a.parts > 1) - Number(b.machineTranslated || b.parts > 1) ||
+            Number(b.shared >= sameReleaseFit && b.rate !== false) - Number(a.shared >= sameReleaseFit && a.rate !== false) ||
+            Number(a.rate === false) - Number(b.rate === false) ||
             b.shared - a.shared ||
+            Number(b.trusted) - Number(a.trusted) ||
             b.downloads - a.downloads,
         )
         .map(({ shared, ...item }) => ({ ...item, sameRelease: shared >= sameReleaseFit }));
@@ -2737,18 +2806,73 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     }
   };
 
+  const openOnlineSubtitle = async (item: Omit<KeptSubtitle, "at">) => {
+    const bytes = await backend.downloadOnlineSubtitle(onlineSubtitlesKey, item.fileId);
+    applySubtitles(bytes, `online:${item.fileId}`, item.label, { language: item.language, fps: item.fps, exact: item.exact });
+  };
+
   const loadOnlineSubtitle = async (item: OnlineSubtitle) => {
+    const chosen = { fileId: item.fileId, language: item.language, label: languageName(item.language, locale) || item.release, fps: item.fps, exact: item.hashMatch };
     try {
-      const bytes = await backend.downloadOnlineSubtitle(onlineSubtitlesKey, item.fileId);
-      applySubtitles(bytes, `online:${item.fileId}`, languageName(item.language, locale) || item.release);
+      await openOnlineSubtitle(chosen);
       rememberSubtitles(item.language, true);
+      const kept = Object.entries(useLibrary.getState().preferences[preferencesKey]?.onlineSubtitles ?? {})
+        .sort(([, a], [, b]) => b.at - a.at)
+        .slice(0, keptOnlineSubtitles - 1);
+      rememberForTitle(session.title, { onlineSubtitles: { ...Object.fromEntries(kept), [session.unitKey]: { ...chosen, at: Date.now() } } });
       setOnlinePanel(false);
     } catch (error) {
       toast(onlineError(error), "error");
     }
   };
 
+  const originalSound = (media.tracks?.audio ?? []).filter((track) => !track.externalFile).findIndex((track) => originalLanguage !== "" && languageCode(track.language) === originalLanguage);
+  const outsideJob = useMemo(() => {
+    if (!outsideSubtitle || !source) return null;
+    return {
+      key: `${source.infoHash}:${source.fileIndex}|${outsideSubtitle.key}`,
+      infoHash: source.infoHash,
+      fileIndex: source.fileIndex,
+      // A voice-over starts after the words it translates; the original sound is what subtitles are timed to.
+      track: Math.max(0, originalSound),
+      lines: spokenLines(outsideSubtitle.cues),
+      expected: scaleBetween(outsideSubtitle.fps, filmFps),
+    };
+  }, [outsideSubtitle?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
+  const subtitleSync = useSubtitleSync({
+    job: metadataReady ? outsideJob : null,
+    automatic: outsideSubtitle !== null && !outsideSubtitle.exact,
+    filmSeconds: filmLength,
+    complete: fileProgress(torrent, source?.fileIndex ?? 0) >= 1,
+    buffered,
+    onFit: (timing, byHand) => {
+      const outside = externalSubtitle.current;
+      if (!outside) return;
+      const now = (filmTime() - outside.timing.shift) / outside.timing.scale;
+      const moved = filmTimeOf(timing, now) - (filmTimeOf(outside.timing, now) + subtitleDelay);
+      const sameSpeed = Math.abs(timing.scale - outside.timing.scale) < 1e-6;
+      if (sameSpeed && Math.abs(moved) < noticedShiftSeconds) {
+        if (byHand) showHint(t("player.sync.already"));
+        return;
+      }
+      const before = { timing: outside.timing, delay: subtitleDelay };
+      retime(timing);
+      toast(sameSpeed ? t("player.sync.done", { value: formatDelay(Math.round(moved * 10) / 10) }) : t("player.sync.doneSpeed"), "success", {
+        label: t("player.sync.undo"),
+        run: () => {
+          retime(before.timing);
+          setSubtitleDelay(before.delay);
+        },
+      });
+    },
+    onGiveUp: (state, byHand) => {
+      if (byHand) toast(t(state === "short" ? "player.sync.short" : "player.sync.unsure"), "info");
+      else if (state === "unsure") toast(t("player.sync.unsure"), "info", { label: t("player.align.open"), run: () => setAlignerShown(true) });
+    },
+  });
+
   const disableSubtitles = () => {
+    setOutsideSubtitle(null);
     externalSubtitle.current = null;
     if (usingMpv) void mpv.set("sid", "no").catch((error) => toast(describeError(error), "error"));
     setEmbeddedSubtitle(null);
@@ -2970,6 +3094,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           ? { label: subtitleLabel, lang: languageCode(media.tracks?.subtitles[Number(subtitleKey.slice(9))]?.language), kind: "internal", index: Number(subtitleKey.slice(9)) }
           : { label: subtitleLabel, lang: "", kind: "external" },
   };
+  const shiftedOutside = (outside: OutsideSubtitle) => retimeSubtitles(outside.text, { ...outside.timing, shift: outside.timing.shift + subtitleDelay });
   const castJob = (): CastJob | null => {
     if (!source) return null;
     const tracks = media.tracks;
@@ -2977,8 +3102,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     const subtitle =
       embedded !== null
         ? { kind: "internal" as const, index: embedded, text: tracks?.subtitles[embedded]?.isText ?? true }
-        : subtitleKey !== null && externalSubtitle.current?.text
-          ? { kind: "external" as const, content: externalSubtitle.current.text }
+        : subtitleKey !== null && outsideSubtitle
+          ? { kind: "external" as const, content: shiftedOutside(outsideSubtitle) }
           : null;
     saveProgress();
     return {
@@ -3009,8 +3134,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       finished: !!torrent && source !== undefined && (() => { const file = torrent.files.find((item) => item.index === source.fileIndex); return !!file && file.length > 0 && file.downloaded >= file.length; })(),
       downloadSpeed: torrent?.downloadSpeed ?? 0,
       tracks: partyTracks,
-      subtitle: () => (externalSubtitle.current?.text ? { name: externalSubtitle.current.title || "subtitles.srt", text: externalSubtitle.current.text } : null),
-      applySubtitle: (name, text) => applySubtitles(new TextEncoder().encode(text).buffer as ArrayBuffer, `party:${name}`, name),
+      subtitle: () => (outsideSubtitle ? { name: outsideSubtitle.label || "subtitles.srt", text: shiftedOutside(outsideSubtitle) } : null),
+      applySubtitle: (name, text) => applySubtitles(new TextEncoder().encode(text).buffer as ArrayBuffer, `party:${name}`, name, { exact: true }),
       applyTracks: (audio, sub, from) => {
         const tracks = media.tracks;
         if (audio && audio.index !== undefined && audio.kind !== "external") {
@@ -3033,7 +3158,12 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     if (media.ffmpegInstalled === null || (media.ffmpegInstalled && media.tracks === null)) return;
     if (media.tracks && media.tracks.audio.length > 0 && audioTrack === null) return;
     subtitlesDecided.current = true;
+    const kept = preferences?.onlineSubtitles?.[session.unitKey];
+    if (kept) void openOnlineSubtitle(kept).catch(() => chooseByLanguage());
+    else chooseByLanguage();
+  }, [metadataReady, media.tracks, media.ffmpegInstalled, audioTrack, subtitleOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const chooseByLanguage = () => {
     const wish = subtitleWish(preferences);
     const asked = wish.language;
     const wanted = asked || language;
@@ -3060,7 +3190,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     const file = subtitleOptions.find((option) => option.languageCode === wanted);
     if (full) selectEmbeddedSubtitle(full, false);
     else if (file) void loadTorrentSubtitle(file, false);
-  }, [metadataReady, media.tracks, media.ffmpegInstalled, audioTrack, subtitleOptions]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
 
   heardTracks.current = {
     audio: audioTrack !== null ? languageCode(media.tracks?.audio[audioTrack]?.language) : "",
@@ -3781,6 +3911,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         </div>
       )}
 
+      {alignerShown && outsideSubtitle && (
+        <SubtitleAligner
+          cues={outsideSubtitle.cues}
+          timing={{ ...outsideSubtitle.timing, shift: outsideSubtitle.timing.shift + subtitleDelay }}
+          time={filmTime}
+          filmFps={filmFps}
+          onTiming={retime}
+          onClose={() => setAlignerShown(false)}
+        />
+      )}
+
       {onlinePanel && (
         <div className="player__panel" role="dialog" aria-label={t("player.subtitles.online.title")}>
           <div className="player__panel-head">
@@ -3834,6 +3975,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                       <span className="player__panel-badges">
                         {item.hashMatch && <em className="is-match">{t("player.subtitles.online.hashMatch")}</em>}
                         {!item.hashMatch && item.sameRelease && <em className="is-match">{t("player.subtitles.online.sameRelease")}</em>}
+                        {!item.hashMatch && item.rate === true && <em className="is-match">{t("player.subtitles.online.rate")}</em>}
+                        {!item.hashMatch && item.rate === false && <em>{t("player.subtitles.online.otherRate", { fps: item.fps.toLocaleString(locale) })}</em>}
+                        {item.parts > 1 && <em>{t("player.subtitles.online.parts")}</em>}
                         {item.hearingImpaired && <em>{t("player.subtitles.online.sdh")}</em>}
                         {item.machineTranslated && <em>{t("player.subtitles.online.machine")}</em>}
                         <small title={t("player.subtitles.online.downloads")}>↓ {item.downloads.toLocaleString(locale)}</small>
@@ -4333,6 +4477,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
               <>
               <h3>{t("player.delay.subtitles")}</h3>
               <div className="player__menu-row player__delay">
+                <button className="chip" aria-label={t("player.delay.leapEarlier")} title={t("player.delay.leapEarlier")} onClick={() => shiftSubtitles(-delayLeapSeconds)}>
+                  −1
+                </button>
                 <button className="chip" aria-label={t("player.delay.earlier")} title={t("player.delay.earlier")} onClick={() => shiftSubtitles(-delayStepSeconds)}>
                   −
                 </button>
@@ -4340,12 +4487,43 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
                 <button className="chip" aria-label={t("player.delay.later")} title={t("player.delay.later")} onClick={() => shiftSubtitles(delayStepSeconds)}>
                   +
                 </button>
+                <button className="chip" aria-label={t("player.delay.leapLater")} title={t("player.delay.leapLater")} onClick={() => shiftSubtitles(delayLeapSeconds)}>
+                  +1
+                </button>
                 {subtitleDelay !== 0 && (
                   <button className="chip" onClick={() => shiftSubtitles(0)}>
                     {t("player.delay.reset")}
                   </button>
                 )}
               </div>
+              {outsideSubtitle && (
+                <>
+                  <TrackRow
+                    lead={subtitleSync.state === "listening" ? <LoaderCircle size={16} className="spin" /> : <AudioLines size={16} />}
+                    name={t("player.sync.run")}
+                    note={t(
+                      subtitleSync.state === "listening"
+                        ? "player.sync.listening"
+                        : isAsWritten(outsideSubtitle.timing)
+                          ? "player.sync.note"
+                          : outsideSubtitle.timing.scale === 1
+                            ? "player.sync.moved"
+                            : "player.sync.movedSpeed",
+                    )}
+                    onClick={subtitleSync.run}
+                  />
+                  <TrackRow
+                    lead={<Ear size={16} />}
+                    name={t("player.align.title")}
+                    note={t("player.align.note")}
+                    onClick={() => {
+                      setMenu(null);
+                      setAlignerShown(true);
+                    }}
+                  />
+                  {!isAsWritten(outsideSubtitle.timing) && <TrackRow lead={<RotateCcw size={16} />} name={t("player.sync.reset")} onClick={() => retime(asWritten)} />}
+                </>
+              )}
               </>
             )}
             {((media.tracks?.subtitles ?? []).some((track) => track.isText) || (!usingMpv && subtitleOptions.length > 0)) && (

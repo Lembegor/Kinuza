@@ -1,5 +1,22 @@
 import type { Progress, ReleaseWatch, Source, TitleRef, TrackEntry } from "../state/library";
 
+export interface SavedSubtitleTiming {
+  scale: number;
+  shift: number;
+  delay: number;
+  at: number;
+}
+
+/** A subtitle from the internet that was chosen for a film or an episode. */
+export interface KeptSubtitle {
+  fileId: number;
+  language: string;
+  label: string;
+  fps: number;
+  exact: boolean;
+  at: number;
+}
+
 export interface TitlePreferences {
   audioLanguage?: string;
   audioTitle?: string;
@@ -11,6 +28,10 @@ export interface TitlePreferences {
   subtitleSigns?: boolean;
   rate?: number;
   subtitleDelay?: number;
+  /** How the subtitles from outside the file fit it, by release and subtitle (see subtitleTimingKey). */
+  subtitleTimings?: Record<string, SavedSubtitleTiming>;
+  /** By film or episode, so that opening it again brings the same subtitle back. */
+  onlineSubtitles?: Record<string, KeptSubtitle>;
   audioDelay?: number;
   lastTorrent?: string;
   updatedAt: number;

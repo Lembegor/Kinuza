@@ -14,6 +14,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 const HASH_CHUNK: usize = 64 * 1024;
 const HASH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Files downloaded before: the site counts every download against a small daily limit.
+const KEPT_FOLDER_NAME: &str = "online-subtitles";
+const KEPT_FILES: usize = 300;
+
 const ERROR_KEY: &str = "subtitles_key_invalid";
 const ERROR_QUOTA: &str = "subtitles_quota";
 const ERROR_UNAVAILABLE: &str = "subtitles_unavailable";
@@ -39,6 +43,12 @@ pub struct OnlineSubtitle {
     hearing_impaired: bool,
     machine_translated: bool,
     hash_match: bool,
+    /// Frames a second the uploader named, 0 when unknown.
+    fps: f64,
+    /// From somebody the site trusts.
+    trusted: bool,
+    /// How many files the film is split into; only the first is taken.
+    parts: usize,
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -121,6 +131,9 @@ fn read_subtitles(body: &Value) -> Vec<OnlineSubtitle> {
                 machine_translated: attributes["ai_translated"].as_bool().unwrap_or(false)
                     || attributes["machine_translated"].as_bool().unwrap_or(false),
                 hash_match: attributes["moviehash_match"].as_bool().unwrap_or(false),
+                fps: attributes["fps"].as_f64().filter(|fps| (10.0..=120.0).contains(fps)).unwrap_or(0.0),
+                trusted: attributes["from_trusted"].as_bool().unwrap_or(false),
+                parts: attributes["files"].as_array().map_or(1, Vec::len),
             })
         })
         .collect();
@@ -198,7 +211,13 @@ pub async fn online_subtitles_search(api_key: String, query: SubtitleQuery) -> R
 }
 
 #[tauri::command]
-pub async fn online_subtitles_download(api_key: String, file_id: u64) -> Result<tauri::ipc::Response, String> {
+pub async fn online_subtitles_download(state: tauri::State<'_, crate::AppState>, api_key: String, file_id: u64) -> Result<tauri::ipc::Response, String> {
+    let folder = state.data_dir.join(KEPT_FOLDER_NAME);
+    let kept = folder.join(format!("{file_id}.sub"));
+    if let Ok(bytes) = tokio::fs::read(&kept).await {
+        tracing::info!("subtitles: {file_id} is here already");
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     let client = client()?;
     let ticket = client
         .post(format!("{API_URL}/download"))
@@ -219,7 +238,27 @@ pub async fn online_subtitles_download(api_key: String, file_id: u64) -> Result<
         return Err(ERROR_UNAVAILABLE.to_owned());
     }
     let bytes = file.bytes().await.map_err(|_| ERROR_UNAVAILABLE.to_owned())?;
+    let saved = bytes.clone();
+    let _ = tokio::task::spawn_blocking(move || keep(&folder, &kept, &saved)).await;
     Ok(tauri::ipc::Response::new(bytes.to_vec()))
+}
+
+/// Without the copy the subtitle still plays, so a full disk is only worth a line in the log.
+fn keep(folder: &std::path::Path, file: &std::path::Path, bytes: &[u8]) {
+    if let Err(error) = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(file, bytes)) {
+        tracing::warn!("subtitles: could not keep the file: {error}");
+        return;
+    }
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in files.into_iter().skip(KEPT_FILES) {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 #[cfg(test)]
@@ -239,12 +278,24 @@ mod tests {
     fn reads_found_subtitles_with_exact_matches_first() {
         let body = serde_json::json!({ "data": [
             { "attributes": { "language": "RU", "release": "A", "download_count": 5, "files": [{ "file_id": 1 }] } },
-            { "attributes": { "language": "ru", "release": "B", "moviehash_match": true, "files": [{ "file_id": 2 }] } },
+            { "attributes": { "language": "ru", "release": "B", "moviehash_match": true, "fps": 23.976, "from_trusted": true, "files": [{ "file_id": 2 }] } },
             { "attributes": { "language": "ru", "release": "No file", "files": [] } },
         ] });
         let found = read_subtitles(&body);
         assert_eq!(found.iter().map(|item| item.file_id).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(found[1].language, "ru");
+        assert_eq!((found[0].fps, found[0].trusted, found[1].fps), (23.976, true, 0.0));
+    }
+
+    #[test]
+    fn keeps_only_the_latest_files() {
+        let folder = std::env::temp_dir().join(format!("kinuza-online-subtitles-{}", std::process::id()));
+        for id in 0..KEPT_FILES + 3 {
+            keep(&folder, &folder.join(format!("{id}.sub")), b"text");
+        }
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(left, KEPT_FILES);
     }
 
     #[test]

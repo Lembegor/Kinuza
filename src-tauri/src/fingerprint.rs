@@ -17,14 +17,14 @@ use tokio::{
 
 use crate::{ffmpeg, mpv, AppState};
 
-const SAMPLE_RATE: usize = 11025;
+pub(crate) const SAMPLE_RATE: usize = 11025;
 const FRAME: usize = 2048;
 const HOP: usize = 512;
 const BANDS: usize = 33;
 const LOW_HZ: f32 = 300.0;
 const HIGH_HZ: f32 = 2000.0;
 const QUIET_RMS: f32 = 80.0;
-const FOLDER_NAME: &str = "fingerprints";
+pub(crate) const FOLDER_NAME: &str = "fingerprints";
 const KEPT_FILES: usize = 1200;
 const MAGIC: &[u8; 4] = b"KFP1";
 const DECODE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
@@ -100,7 +100,12 @@ pub struct PrintTarget {
 }
 
 impl PrintTarget {
-    fn key(&self) -> Option<String> {
+    /// Its place on Kinuza's own server.
+    pub(crate) fn path(&self) -> String {
+        format!("{}/{}", self.info_hash.to_ascii_lowercase(), self.file_index)
+    }
+
+    pub(crate) fn key(&self) -> Option<String> {
         let hash = self.info_hash.to_ascii_lowercase();
         if hash.is_empty() || hash.len() > 64 || !hash.chars().all(|letter| letter.is_ascii_hexdigit()) {
             return None;
@@ -526,12 +531,29 @@ fn mpv_on_path() -> Option<PathBuf> {
         .and_then(|paths| std::env::split_paths(&paths).map(|folder| folder.join(name)).find(|candidate| candidate.is_file()))
 }
 
-enum Decoder {
+/// Which part of a file to listen to.
+#[derive(Clone, Copy)]
+pub(crate) enum Cut {
+    Head,
+    Tail,
+    At(f64),
+}
+
+impl From<Part> for Cut {
+    fn from(part: Part) -> Self {
+        match part {
+            Part::Head => Cut::Head,
+            Part::Tail => Cut::Tail,
+        }
+    }
+}
+
+pub(crate) enum Decoder {
     Ffmpeg(PathBuf),
     Mpv(PathBuf),
 }
 
-fn decoder(app: &AppHandle, data_dir: &Path) -> Option<Decoder> {
+pub(crate) fn decoder(app: &AppHandle, data_dir: &Path) -> Option<Decoder> {
     ffmpeg::executable(data_dir)
         .map(Decoder::Ffmpeg)
         .or_else(|| mpv::executable(app, data_dir).or_else(mpv_on_path).map(Decoder::Mpv))
@@ -541,20 +563,22 @@ fn samples_of(bytes: &[u8]) -> Vec<i16> {
     bytes.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect()
 }
 
-async fn decode_audio(decoder: &Decoder, url: &str, part: Part, seconds: f64, scratch: &Path) -> anyhow::Result<Vec<i16>> {
+/// `track` is the sound's place among those of the file.
+pub(crate) async fn decode_audio(decoder: &Decoder, url: &str, cut: Cut, track: usize, seconds: f64, scratch: &Path) -> anyhow::Result<Vec<i16>> {
     let length = format!("{seconds:.3}");
     let limit = (seconds * SAMPLE_RATE as f64 * 2.0) as usize + SAMPLE_RATE * 4;
     match decoder {
         Decoder::Ffmpeg(executable) => {
             let mut command = background(executable);
             command.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
-            match part {
-                Part::Head => command.args(["-i", url, "-t", &length]),
-                Part::Tail => command.args(["-sseof", &format!("-{length}"), "-i", url]),
+            match cut {
+                Cut::Head => command.args(["-i", url, "-t", &length]),
+                Cut::Tail => command.args(["-sseof", &format!("-{length}"), "-i", url]),
+                Cut::At(from) => command.args(["-ss", &format!("{from:.3}"), "-i", url, "-t", &length]),
             };
             let sample_rate = SAMPLE_RATE.to_string();
             command
-                .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", &sample_rate, "-f", "s16le", "pipe:1"])
+                .args(["-map", &format!("0:a:{track}"), "-vn", "-sn", "-dn", "-ac", "1", "-ar", &sample_rate, "-f", "s16le", "pipe:1"])
                 .stdout(Stdio::piped());
             let mut child = command.spawn().context("could not start ffmpeg")?;
             let mut output = Vec::with_capacity(limit);
@@ -585,17 +609,18 @@ async fn decode_audio(decoder: &Decoder, url: &str, part: Part, seconds: f64, sc
                 "--idle=no",
                 "--vid=no",
                 "--sid=no",
-                "--aid=1",
                 "--ao=pcm",
                 "--ao-pcm-waveheader=no",
                 "--audio-channels=mono",
                 "--audio-format=s16",
             ]);
+            command.arg(format!("--aid={}", track + 1));
             command.arg(format!("--audio-samplerate={SAMPLE_RATE}"));
             command.arg(format!("--ao-pcm-file={}", scratch.display()));
-            match part {
-                Part::Head => command.args(["--start=0".to_owned(), format!("--length={length}")]),
-                Part::Tail => command.args([format!("--start=-{length}")]),
+            match cut {
+                Cut::Head => command.args(["--start=0".to_owned(), format!("--length={length}")]),
+                Cut::Tail => command.args([format!("--start=-{length}")]),
+                Cut::At(from) => command.args([format!("--start={from:.3}"), format!("--length={length}")]),
             };
             command.arg("--").arg(url);
             let status = command.status().await.context("could not start mpv")?;
@@ -642,7 +667,7 @@ pub async fn audio_print(
     let _ = std::fs::create_dir_all(data_dir.join(FOLDER_NAME));
     let began = std::time::Instant::now();
     let decoded = tokio::select! {
-        decoded = tokio::time::timeout(DECODE_TIMEOUT, decode_audio(&decoder, &url, part, seconds, &scratch)) => decoded,
+        decoded = tokio::time::timeout(DECODE_TIMEOUT, decode_audio(&decoder, &url, part.into(), 0, seconds, &scratch)) => decoded,
         _ = cancelled.changed() => {
             let _ = std::fs::remove_file(&scratch);
             return Err(ERROR_PRINT_CANCELLED.to_owned());

@@ -280,6 +280,26 @@ export interface OnlineSubtitle {
   hearingImpaired: boolean;
   machineTranslated: boolean;
   hashMatch: boolean;
+  /** Frames a second the uploader named, 0 when unknown. */
+  fps: number;
+  trusted: boolean;
+  parts: number;
+}
+
+export interface SubtitleSyncRequest {
+  target: PrintTarget;
+  track: number;
+  filmSeconds: number;
+  cues: { start: number; end: number; letters: number }[];
+  available: { start: number; end: number }[];
+  expected: number;
+}
+
+export interface SubtitleFit {
+  scale: number;
+  shift: number;
+  lead: number;
+  wide: boolean;
 }
 
 export interface ReportRequest {
@@ -509,6 +529,7 @@ export const backend = {
   audioPrintCancel: () => call<void>("audio_print_cancel"),
   audioOffset: (reference: PrintTarget, other: PrintTarget) =>
     call<{ seconds: number; matchedSeconds: number } | null>("audio_offset", { reference, other }),
+  subtitleSync: (request: SubtitleSyncRequest) => call<SubtitleFit>("subtitle_sync", { request }),
   audioSegments: (target: PrintTarget, duration: number, neighbours: PrintTarget[]) =>
     call<SoundSegments>("audio_segments", { target, duration, neighbours }),
   torrentFileMap: (infoHash: string, fileIndex: number, buckets: number) =>

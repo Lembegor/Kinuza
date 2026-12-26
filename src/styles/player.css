@@ -705,6 +705,31 @@
   animation: fade 0.18s;
 }
 
+.player__aligner .player__panel-languages {
+  align-items: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.player__panel-item.player__aligner-line {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 12px;
+  white-space: pre-line;
+}
+
+.player__aligner-line small {
+  flex: none;
+  min-width: 44px;
+  color: rgba(255, 255, 255, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.player__aligner-line.is-now {
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .player__panel-head {
   display: flex;
   align-items: flex-start;

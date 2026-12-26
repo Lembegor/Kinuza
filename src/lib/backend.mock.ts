@@ -219,6 +219,8 @@ const mockAccount = {
 
 export async function mockInvoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   switch (command) {
+    case "subtitle_sync":
+      throw "sync_too_little";
     case "online_subtitles_search":
     case "shikimori_names":
     case "shikimori_search":

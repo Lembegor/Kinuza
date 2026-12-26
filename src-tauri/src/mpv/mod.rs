@@ -115,6 +115,7 @@ const ALLOWED_PROPERTIES: &[&str] = &[
     "sub-visibility",
     "secondary-sid",
     "secondary-sub-visibility",
+    "secondary-sub-delay",
     "video-zoom",
     "video-pan-x",
     "video-pan-y",
@@ -192,6 +193,8 @@ const OBSERVED: &[&str] = &[
     "volume",
     "mute",
     "speed",
+    "sub-text",
+    "secondary-sub-text",
 ];
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
@@ -499,6 +502,7 @@ fn allowed_command(command: &[Value], stream_base_url: &str, grants: &FileGrants
             from_our_server && command.len() <= 3 && flag_ok
         }
         Some("sub-add") => command.len() <= 5 && text(1).is_some_and(|path| grants.may_read(Path::new(path))),
+        Some("sub-remove") => command.len() == 2 && command[1].is_number(),
         Some("audio-add") => command.len() <= 4 && text(1).is_some_and(|url| url.starts_with(&format!("{stream_base_url}/"))),
         _ => false,
     }
@@ -564,6 +568,7 @@ pub async fn mpv_set(app: AppHandle, state: State<'_, AppState>, mpv: State<'_, 
     send(&app, &mpv, &state.data_dir, json!(["set_property", name, value])).await.map(|_| ())
 }
 
+/// Gives mpv a subtitle as text and answers with the file it was put in, by which mpv names the track.
 #[tauri::command]
 pub async fn mpv_add_subtitle_text(
     app: AppHandle,
@@ -571,7 +576,8 @@ pub async fn mpv_add_subtitle_text(
     mpv: State<'_, MpvState>,
     text: String,
     title: String,
-) -> Result<(), String> {
+    select: bool,
+) -> Result<String, String> {
     let folder = state.data_dir.join(SUBTITLES_FOLDER_NAME);
     tokio::fs::create_dir_all(&folder).await.map_err(|error| error.to_string())?;
     let extension = if text.contains("[Script Info]") {
@@ -581,10 +587,14 @@ pub async fn mpv_add_subtitle_text(
     } else {
         "srt"
     };
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_micros()).unwrap_or(0);
     let path = folder.join(format!("{stamp}.{extension}"));
     tokio::fs::write(&path, text).await.map_err(|error| error.to_string())?;
-    send(&app, &mpv, &state.data_dir, json!(["sub-add", path.to_string_lossy(), "select", title])).await.map(|_| ())
+    let path = path.to_string_lossy().into_owned();
+    // "auto" adds the track and leaves the shown one alone.
+    let flag = if select { "select" } else { "auto" };
+    send(&app, &mpv, &state.data_dir, json!(["sub-add", path, flag, title])).await?;
+    Ok(path)
 }
 
 #[tauri::command]

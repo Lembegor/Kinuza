@@ -43,6 +43,7 @@ mod rutracker;
 mod server;
 mod storage;
 mod store;
+mod subtitle_sync;
 mod taste;
 mod trackers;
 #[cfg(not(target_os = "android"))]
@@ -219,6 +220,7 @@ pub fn run() {
             ffmpeg::media_tracks,
             mpv::mpv_status,
             fingerprint::audio_print,
+            subtitle_sync::subtitle_sync,
             fingerprint::audio_offset,
             fingerprint::audio_print_cancel,
             fingerprint::audio_segments,
