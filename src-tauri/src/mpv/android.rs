@@ -5,7 +5,7 @@ use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Mutex, OnceLock,
     },
     time::Duration,
@@ -297,23 +297,52 @@ pub extern "system" fn Java_com_lembegor_kinuza_host_VideoSurface_nativeDestroye
     shared.surface = None;
 }
 
-static SYSTEM_PICTURE: AtomicBool = AtomicBool::new(true);
+const NO_FILMS: u8 = 0;
+const LARGE_FILMS: u8 = 1;
+const ALL_FILMS: u8 = 2;
+static SYSTEM_PICTURE: AtomicU8 = AtomicU8::new(LARGE_FILMS);
 
-/// The setting: whether films may be shown by the system's decoder at all. It counts from the next film on.
-pub fn set_system_picture(on: bool) {
-    SYSTEM_PICTURE.store(on, Ordering::Relaxed);
+/// Which films the system's decoder may show. More of them counts from the next film on; fewer at once, because then the
+/// viewer has asked for something only mpv can do to the picture.
+pub fn set_system_picture(films: &str) {
+    let films = match films {
+        "off" => NO_FILMS,
+        "all" => ALL_FILMS,
+        _ => LARGE_FILMS,
+    };
+    if films < SYSTEM_PICTURE.swap(films, Ordering::Relaxed) {
+        if let Some(events) = PICTURE_EVENTS.lock().ok().and_then(|events| events.clone()) {
+            let _ = events.send(Input::Recalled);
+        }
+    }
 }
 
 static ANY_FILM: AtomicBool = AtomicBool::new(false);
 
+/// With the sound moved against the picture mpv's subtitles would follow the sound, so only films mpv cannot show go to the
+/// system then.
+static SOUND_MOVED: AtomicBool = AtomicBool::new(false);
+
 fn for_the_system(width: u64, height: u64) -> bool {
-    width * height > COPY_LIMIT || ANY_FILM.load(Ordering::Relaxed)
+    let all = SYSTEM_PICTURE.load(Ordering::Relaxed) == ALL_FILMS && !SOUND_MOVED.load(Ordering::Relaxed);
+    width * height > COPY_LIMIT || ANY_FILM.load(Ordering::Relaxed) || all
+}
+
+/// Whether the command moves the sound that was in its place until now.
+fn moves_sound(message: &Value) -> bool {
+    let word = |index: usize| message.pointer(&format!("/command/{index}"));
+    if word(0).and_then(Value::as_str) != Some("set_property") || word(1).and_then(Value::as_str) != Some("audio-delay") {
+        return false;
+    }
+    let moved = word(2).and_then(Value::as_f64).is_some_and(|delay| delay.abs() > 0.001);
+    !SOUND_MOVED.swap(moved, Ordering::Relaxed) && moved
 }
 
 enum Input {
     Page(Value),
     Mpv(Value),
     Decided(bool),
+    Recalled,
     Picture(String, String),
     Saved(Value, Result<(), String>),
 }
@@ -342,8 +371,17 @@ fn through_router(app: AppHandle, socket: tokio::net::UnixStream, hdr_screen: bo
             };
             let acts = match input {
                 None => break,
-                Some(Input::Page(message)) => router.from_page(message),
-                Some(Input::Mpv(message)) => router.from_mpv(message, SYSTEM_PICTURE.load(Ordering::Relaxed), hdr_screen, for_the_system),
+                Some(Input::Page(message)) => {
+                    let mut acts = if moves_sound(&message) {
+                        router.recalled(SYSTEM_PICTURE.load(Ordering::Relaxed) != NO_FILMS, for_the_system)
+                    } else {
+                        Vec::new()
+                    };
+                    acts.extend(router.from_page(message));
+                    acts
+                }
+                Some(Input::Mpv(message)) => router.from_mpv(message, SYSTEM_PICTURE.load(Ordering::Relaxed) != NO_FILMS, hdr_screen, for_the_system),
+                Some(Input::Recalled) => router.recalled(SYSTEM_PICTURE.load(Ordering::Relaxed) != NO_FILMS, for_the_system),
                 Some(Input::Decided(yes)) => router.decided(yes),
                 Some(Input::Saved(request, outcome)) => vec![Router::saved(&request, outcome)],
                 Some(Input::Picture(kind, detail)) => picture_event(&mut router, &kind, &detail),
@@ -445,16 +483,15 @@ pub extern "system" fn Java_com_lembegor_kinuza_host_MpvClock_nativeTime<'local>
     if shared.core == 0 {
         return f64::NAN;
     }
-    ["audio-pts", "time-pos"]
-        .iter()
-        .find_map(|name| {
-            let mut value = 0f64;
-            let code = unsafe {
-                mpv_get_property(shared.core as *mut MpvHandle, text(name).as_ptr(), FORMAT_DOUBLE, (&mut value as *mut f64).cast())
-            };
-            (code >= 0).then_some(value)
-        })
-        .unwrap_or(f64::NAN)
+    let number = |name: &str| {
+        let mut value = 0f64;
+        let code = unsafe {
+            mpv_get_property(shared.core as *mut MpvHandle, text(name).as_ptr(), FORMAT_DOUBLE, (&mut value as *mut f64).cast())
+        };
+        (code >= 0).then_some(value)
+    };
+    // The time of the sound does not count the delay the viewer gave it, and the picture has to be ahead by that much.
+    number("audio-pts").or_else(|| number("time-pos")).map_or(f64::NAN, |time| time + number("audio-delay").unwrap_or(0.0))
 }
 
 #[no_mangle]
@@ -586,6 +623,13 @@ pub fn on_event(app: &AppHandle, message: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_sound_is_noticed_once() {
+        let set = |delay: f64| moves_sound(&serde_json::json!({ "command": ["set_property", "audio-delay", delay] }));
+        assert!(!set(0.0) && set(0.3) && !set(0.4) && !set(0.0) && set(-0.2));
+        assert!(!moves_sound(&serde_json::json!({ "command": ["set_property", "volume", 3] })));
+    }
 
     #[test]
     fn decoders_keep_ten_bits_where_the_processor_can() {

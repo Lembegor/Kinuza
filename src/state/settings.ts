@@ -9,7 +9,7 @@ import { setApiKeyOverride, setCatalogLanguage } from "../lib/tmdb";
 import { useUi } from "./ui";
 
 const storeName = "settings";
-const currentVersion = 4;
+const currentVersion = 5;
 const fallbackCatalogLanguage = "en";
 
 export type CreditsSort = "rating" | "popular" | "newest" | "oldest";
@@ -76,6 +76,8 @@ export interface Settings {
   animeUpscale: AnimeUpscale;
   autoSimplify: boolean;
   systemPicture: boolean;
+  /** Simpler picture processing while the computer runs on its battery. */
+  saveBattery: boolean;
   spoilerDescriptions: SpoilerMode;
   spoilerStills: boolean;
   gridDensity: GridDensity;
@@ -129,10 +131,11 @@ const defaults: Settings = {
   subtitleBackground: "outline",
   subtitlePosition: 0,
   dualSubtitles: {},
-  videoQuality: isAndroid ? "balanced" : "high",
+  videoQuality: "balanced",
   animeUpscale: "off",
   autoSimplify: true,
   systemPicture: true,
+  saveBattery: true,
   spoilerDescriptions: "blur",
   spoilerStills: true,
   gridDensity: "normal",
@@ -153,14 +156,22 @@ function upgrade(stored: Partial<Settings>): Partial<Settings> {
   if (version < 3) upgraded.closeToTray = !isLinux;
   if (version < 4) upgraded.spoilerStills = true;
   if (version < 4 && stored.cacheLimitGb === 20) upgraded.cacheLimitGb = 10;
+  // "high" was what everybody got, not what they asked for, and it kept the fans of laptops busy.
+  if (version < 5 && !isAndroid && stored.videoQuality === "high") upgraded.videoQuality = "balanced";
   return upgraded;
 }
 
 const bytesPerKilobyte = 1024;
 const policyKeys = ["downloadLimit", "uploadLimit", "maxActiveDownloads", "seedRatio", "cacheLimitGb", "uploadByDefault", "wifiOnly"] as const;
 
+/** A tablet's own decoder costs far less power than mpv, which stays for what only it can do: finer scaling and anime upscaling. */
+export function systemFilms(settings: Pick<Settings, "systemPicture" | "videoQuality">, upscaled: boolean): "off" | "large" | "all" {
+  if (!settings.systemPicture) return "off";
+  return upscaled || settings.videoQuality === "high" ? "large" : "all";
+}
+
 function applySystemPicture(settings: Settings): void {
-  if (isAndroid) void backend.deviceSystemPicture(settings.systemPicture).catch((error) => report("player", "journal.settings.policy", error));
+  if (isAndroid) void backend.deviceSystemPicture(systemFilms(settings, false)).catch((error) => report("player", "journal.settings.policy", error));
 }
 
 function applyDownloadPolicy(settings: Settings): void {
@@ -330,7 +341,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
       return;
     }
     if (policyKeys.some((key) => key in change)) applyDownloadPolicy(get());
-    if ("systemPicture" in change) applySystemPicture(get());
+    if ("systemPicture" in change || "videoQuality" in change) applySystemPicture(get());
     persist(currentSettings(get()));
     if (!inMainProfile && machineKeys.some((key) => key in change)) persistMachine(currentSettings(get()));
   },

@@ -3,6 +3,7 @@ import { backend, type TorrentFile, type TorrentView } from "../lib/backend";
 import { report } from "../lib/journal";
 
 const pollIntervalMs = 1500;
+const calmPollIntervalMs = 9000;
 const historySamples = 200;
 
 export interface SpeedSample {
@@ -81,13 +82,28 @@ export function isActiveDownload(torrent: TorrentView): boolean {
   return isDownload(torrent) && !torrent.finished && torrent.state !== "paused";
 }
 
+let calm = false;
+
+/** While a film plays and its controls are hidden, nobody watches the numbers of the downloads. */
+export function calmTorrentPolling(on: boolean): void {
+  if (calm === on) return;
+  calm = on;
+  if (!on) void useTorrents.getState().refresh();
+}
+
 export function startTorrentPolling(): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  let sinceLast = calmPollIntervalMs;
   const tick = () => {
-    if (document.visibilityState === "visible") void useTorrents.getState().refresh();
+    sinceLast += pollIntervalMs;
+    if (document.visibilityState === "visible" && (!calm || sinceLast >= calmPollIntervalMs)) {
+      sinceLast = 0;
+      void useTorrents.getState().refresh();
+    }
+    timer = setTimeout(tick, pollIntervalMs);
   };
   tick();
-  const timer = setInterval(tick, pollIntervalMs);
-  return () => clearInterval(timer);
+  return () => clearTimeout(timer);
 }
 
 export function fileOf(torrent: TorrentView | undefined, fileIndex: number): TorrentFile | undefined {

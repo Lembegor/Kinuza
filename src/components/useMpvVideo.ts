@@ -30,6 +30,8 @@ const pictureCheckMs = 2500;
 const cacheWaitSteps = [2, 4, 7, 10];
 const stallAfterSeekMs = 5000;
 const subtitleOpensMs = 3000;
+/** mpv tells the time once a second while the controls are hidden; the clock runs by itself in between. */
+const longestGuessSeconds = 1.2;
 /** Subtitles stored as pictures have no text to place or to translate. */
 const pictureSubtitles = new Set(["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]);
 
@@ -86,7 +88,7 @@ export class MpvVideo {
   private checking = false;
 
   get currentTime(): number {
-    return this.seekTarget ?? this.time;
+    return this.preciseTime;
   }
 
   set currentTime(seconds: number) {
@@ -114,7 +116,7 @@ export class MpvVideo {
   get preciseTime(): number {
     if (this.seekTarget !== null) return this.seekTarget;
     if (this.pausedNow || this.waiting || this.seekingNow || !this.timeAt) return this.time;
-    return this.time + Math.min(0.5, (performance.now() - this.timeAt) / 1000) * this.rateNow;
+    return this.time + Math.min(longestGuessSeconds, (performance.now() - this.timeAt) / 1000) * this.rateNow;
   }
 
   get paused(): boolean {

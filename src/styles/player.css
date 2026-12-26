@@ -1160,6 +1160,12 @@ html.is-mpv:not(.is-player-inline):not(.is-player-docked) .content {
   visibility: hidden;
 }
 
+/* A hidden animation still makes the page draw every frame of the display, for as long as the film lasts. */
+html:has(.player.is-full) :is(.app__backdrop, .titlebar, .sidebar, .content),
+html:has(.player.is-full) :is(.app__backdrop, .titlebar, .sidebar, .content) :is(*, *::before, *::after) {
+  animation-play-state: paused !important;
+}
+
 html.is-mpv-picture.is-player-inline .app__backdrop,
 html.is-mpv-picture.is-player-docked .app__backdrop {
   clip-path: polygon(

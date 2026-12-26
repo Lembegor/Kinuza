@@ -48,6 +48,8 @@ export const mpv = {
   // macOS draws through libmpv's render API with audio-timed video, where interpolation does nothing.
   smoothMotion: isWindows,
   status: () => invoke<MpvStatus>("mpv_status"),
+  /** Fewer events while nobody looks at the clock. */
+  quiet: (on: boolean) => invoke<void>("mpv_quiet", { on }),
   surface: (shown: boolean) => invoke<void>("mpv_surface", { shown }),
   install: () => invoke<void>("mpv_install"),
   warm: () => invoke<void>("mpv_warm"),

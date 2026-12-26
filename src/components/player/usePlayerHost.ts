@@ -2,6 +2,11 @@ import { useEffect, useRef } from "react";
 import { mpv } from "../../lib/mpv";
 import { usePlayerPlacement, type Placement } from "../../state/playerPlacement";
 
+/** How long the picture is followed after the last sign of movement, and how often it is looked at when nothing moves. */
+const followMs = 600;
+const restMs = 250;
+const restFullMs = 2000;
+
 const dockWidth = 400;
 const dockHeight = 225;
 const dockGap = 20;
@@ -72,6 +77,7 @@ export function usePlayerHost(active: boolean, placement: Placement): HTMLElemen
       placed = key;
       void mpv.place(next[0], next[1], next[2], next[3]).catch(() => undefined);
     };
+    let followUntil = 0;
     let holed = "";
     const hole = (left: number, top: number, right: number, bottom: number) => {
       const next = [left, top, right, bottom].map(Math.round);
@@ -111,9 +117,8 @@ export function usePlayerHost(active: boolean, placement: Placement): HTMLElemen
       punch = null;
     };
 
-    let frame = 0;
-    const tick = () => {
-      frame = requestAnimationFrame(tick);
+    let moved = "";
+    const update = () => {
       const width = window.innerWidth;
       const height = window.innerHeight;
       if (width === 0 || height === 0) return;
@@ -132,6 +137,11 @@ export function usePlayerHost(active: boolean, placement: Placement): HTMLElemen
       const { slot: current, away, setAway } = usePlayerPlacement.getState();
       if (!current || !current.isConnected) return;
       const rect = current.getBoundingClientRect();
+      const now = [rect.left, rect.top, rect.width, rect.height, width, height].map(Math.round).join(",");
+      if (now !== moved) {
+        moved = now;
+        followUntil = performance.now() + followMs;
+      }
       const frameRect = document.querySelector(".content")?.getBoundingClientRect();
       const bounds = frameRect ?? new DOMRect(0, 0, width, height);
       const visibleWidth = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left));
@@ -151,8 +161,28 @@ export function usePlayerHost(active: boolean, placement: Placement): HTMLElemen
       closeWindow();
       hole(Math.max(rect.left, bounds.left), Math.max(rect.top, bounds.top), Math.min(rect.right, bounds.right), Math.min(rect.bottom, bounds.bottom));
     };
-    frame = requestAnimationFrame(tick);
+    // The picture is followed frame by frame only while something moves. A film lasts hours, and a page that wakes for every
+    // frame of the display keeps the processor from resting.
+    let frame = 0;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      frame = 0;
+      update();
+      clearTimeout(rest);
+      if (performance.now() < followUntil) frame = requestAnimationFrame(tick);
+      else rest = setTimeout(tick, placement === "full" ? restFullMs : restMs);
+    };
+    const follow = () => {
+      followUntil = performance.now() + followMs;
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    };
+    const signs = ["resize", "scroll", "wheel", "pointerdown", "keydown"] as const;
+    const watched = placement === "full" ? (["resize"] as const) : signs;
+    for (const sign of watched) window.addEventListener(sign, follow, { capture: true, passive: true });
+    follow();
     return () => {
+      for (const sign of watched) window.removeEventListener(sign, follow, { capture: true });
+      clearTimeout(rest);
       cancelAnimationFrame(frame);
       closeWindow();
       if (usesMpv()) {

@@ -245,6 +245,7 @@ export async function mockInvoke(command: string, args: Record<string, unknown> 
     case "device_leave":
     case "device_wifi_only":
     case "device_system_picture":
+    case "mpv_quiet":
     case "device_mini":
     case "device_fullscreen":
     case "tray_configure":

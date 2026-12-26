@@ -322,8 +322,8 @@ class SystemPicture(
             }
         }
 
-        /** Whether a hardware decoder promises this video at its full rate. [codec] is mpv's name for it. */
-        fun decodes(codec: String, tenBit: Boolean, dolbyVision: Int, width: Int, height: Int, fps: Double): Boolean {
+        /** Whether a hardware decoder promises this video at its full rate, or any one with [anyDecoder]. [codec] is mpv's name for it. */
+        fun decodes(codec: String, tenBit: Boolean, dolbyVision: Int, width: Int, height: Int, fps: Double, anyDecoder: Boolean): Boolean {
             // Profile 5 has no layer a plain decoder understands.
             val mime = if (dolbyVision == 5) MimeTypes.VIDEO_DOLBY_VISION else MIMES[codec] ?: return false
             val format = MediaFormat.createVideoFormat(mime, width, height)
@@ -337,12 +337,12 @@ class SystemPicture(
                 }
             }
             return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                !info.isEncoder && info.isHardwareAccelerated && info.supportedTypes.any { it.equals(mime, true) } &&
+                !info.isEncoder && (info.isHardwareAccelerated || anyDecoder) && info.supportedTypes.any { it.equals(mime, true) } &&
                     runCatching { info.getCapabilitiesForType(mime).isFormatSupported(format) }.getOrDefault(false)
             }
         }
 
-        /** Lets a debug build use this path for any film: `adb shell setprop debug.kinuza.media3 1`. */
+        /** Lets a debug build use this path for any film and with any decoder: `adb shell setprop debug.kinuza.media3 1`. */
         fun forced(activity: Activity): Boolean {
             if (activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return false
             return runCatching {

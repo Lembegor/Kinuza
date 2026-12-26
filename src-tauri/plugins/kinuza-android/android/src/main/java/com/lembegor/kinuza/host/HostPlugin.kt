@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Display
 import android.view.View
@@ -132,6 +133,17 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
         this.webView = webView
         disk.execute { files.forget() }
         launch = addressOf(activity.intent)
+        val power = activity.getSystemService(Context.POWER_SERVICE) as PowerManager
+        power.addThermalStatusListener(activity.mainExecutor, heat)
+    }
+
+    /** The page makes the picture simpler before Android slows the whole tablet down. */
+    private val heat = PowerManager.OnThermalStatusChangedListener { level ->
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('kinuza-heat', { detail: $level }))", null)
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        (activity.getSystemService(Context.POWER_SERVICE) as PowerManager).removeThermalStatusListener(heat)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -307,7 +319,7 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
         onDisk(invoke) {
             // Before Android 13 HDR on a plain screen comes out grey; mpv converts it properly.
             val grey = args.tenBit && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && hdrTypes(activity.window.decorView.display).isEmpty()
-            val yes = !grey && SystemPicture.decodes(args.codec, args.tenBit, args.dolbyVision, args.width, args.height, args.fps)
+            val yes = !grey && SystemPicture.decodes(args.codec, args.tenBit, args.dolbyVision, args.width, args.height, args.fps, SystemPicture.forced(activity))
             JSObject().apply { put("value", yes) }
         }
     }

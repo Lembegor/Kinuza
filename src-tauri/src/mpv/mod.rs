@@ -46,6 +46,12 @@ use crate::{files::FileGrants, AppState};
 
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 const TIME_EVENT_EVERY: Duration = Duration::from_millis(200);
+/// While the controls are hidden nobody sees the clock, and every event wakes the web view.
+const QUIET_TIME_EVENT_EVERY: Duration = Duration::from_secs(1);
+const CACHE_EVENT_EVERY: Duration = Duration::from_secs(1);
+const QUIET_CACHE_EVENT_EVERY: Duration = Duration::from_secs(5);
+
+static QUIET: AtomicBool = AtomicBool::new(false);
 const APPROXIMATE_ARCHIVE_BYTES: u64 = 33 * 1024 * 1024;
 const EVENT_NAME: &str = "mpv-event";
 const SUBTITLES_FOLDER_NAME: &str = "mpv-subtitles";
@@ -313,7 +319,8 @@ where
     let recover = commands.clone();
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
-        let mut last_time = Instant::now() - TIME_EVENT_EVERY;
+        let mut last_time: Option<Instant> = None;
+        let mut last_cache: Option<Instant> = None;
         let mut journal = Journal::default();
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
@@ -336,11 +343,22 @@ where
             if journal.note(&message) {
                 continue;
             }
-            if message.get("name").and_then(Value::as_str) == Some("time-pos") {
-                if last_time.elapsed() < TIME_EVENT_EVERY {
+            let quiet = QUIET.load(Ordering::Relaxed);
+            let regular = match message.get("name").and_then(Value::as_str) {
+                Some("time-pos") => Some((&mut last_time, if quiet { QUIET_TIME_EVENT_EVERY } else { TIME_EVENT_EVERY })),
+                Some("demuxer-cache-state") => Some((&mut last_cache, if quiet { QUIET_CACHE_EVENT_EVERY } else { CACHE_EVENT_EVERY })),
+                // After a jump the first time is news, however soon it comes.
+                Some("seeking" | "pause") => {
+                    (last_time, last_cache) = (None, None);
+                    None
+                }
+                _ => None,
+            };
+            if let Some((last, every)) = regular {
+                if last.is_some_and(|last| last.elapsed() < every) {
                     continue;
                 }
-                last_time = Instant::now();
+                *last = Some(Instant::now());
             }
             if message.get("event").and_then(Value::as_str) == Some("end-file") && message.get("reason").and_then(Value::as_str) == Some("error") {
                 tracing::warn!("mpv: playback failed: {}", message.get("file_error").and_then(|error| error.as_str()).unwrap_or("unknown error"));
@@ -529,6 +547,11 @@ pub async fn mpv_warm(app: AppHandle, state: State<'_, AppState>, mpv: State<'_,
         return Ok(());
     }
     send(&app, &mpv, &state.data_dir, json!(["get_property", "idle-active"])).await.map(|_| ())
+}
+
+#[tauri::command]
+pub fn mpv_quiet(on: bool) {
+    QUIET.store(on, Ordering::Relaxed);
 }
 
 /// Shows or hides mpv's picture behind the interface while the player is open.

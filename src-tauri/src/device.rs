@@ -47,11 +47,11 @@ pub fn device_wifi_only(on: bool) {
     crate::android::set_wifi_only(on);
 }
 
-/// Whether the tablet's own decoder may show HDR and 4K films in place of mpv.
+/// Which films the tablet's own decoder may show in place of mpv: "off", "large" (HDR and more than the screen has) or "all".
 #[tauri::command]
-pub fn device_system_picture(on: bool) {
+pub fn device_system_picture(films: String) {
     #[cfg(target_os = "android")]
-    crate::mpv::set_system_picture(on);
+    crate::mpv::set_system_picture(&films);
 }
 
 /// Back on the first page: the app goes to the background and its downloads go on.

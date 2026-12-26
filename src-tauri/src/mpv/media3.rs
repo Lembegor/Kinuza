@@ -385,6 +385,16 @@ impl Router {
         acts
     }
 
+    /// The viewer allows the system fewer films than before: this one goes back unless it is one of those. It may come here
+    /// again, as an HDR film does once mpv has said what its colours are.
+    pub fn recalled(&mut self, allowed: bool, big: impl Fn(u64, u64) -> bool) -> Vec<Act> {
+        let stays = allowed && self.video.as_ref().is_some_and(|video| big(video.width, video.height));
+        if !self.active || stays {
+            return Vec::new();
+        }
+        self.leave()
+    }
+
     pub fn stats(&mut self, stats: Map<String, Value>) {
         self.stats = stats;
     }
@@ -643,6 +653,16 @@ mod tests {
         assert_eq!(acts[0], Act::Close);
         assert!(commands(&acts).contains(&json!(["set_property", "vid", "auto"])));
         assert_eq!(told(&mut router, event("track-list", tracks(3840))).len(), 1);
+    }
+
+    #[test]
+    fn a_recalled_film_goes_back_unless_it_is_large() {
+        let mut router = playing();
+        assert!(router.recalled(true, big).is_empty());
+        let acts = router.recalled(false, big);
+        assert_eq!(acts[0], Act::Close);
+        assert!(commands(&acts).contains(&json!(["set_property", "vid", "auto"])));
+        assert!(router.recalled(false, big).is_empty());
     }
 
     #[test]

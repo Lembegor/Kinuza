@@ -1046,7 +1046,7 @@
   border-radius: 50%;
   background: #3ddc84;
   box-shadow: 0 0 0 0 rgba(61, 220, 132, 0.6);
-  animation: friends-live 1.8s infinite;
+  animation: friends-live 1.8s 6;
 }
 
 .friends-card.is-live .poster-card__art {

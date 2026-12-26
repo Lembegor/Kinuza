@@ -79,8 +79,8 @@ import { useSoundSegments } from "./useSoundSegments";
 import { PlayerEpisodes } from "./PlayerEpisodes";
 import { episodeLayout, inLayout } from "../lib/episodeLayout";
 import { isWatched, titleKey, unitKey, useLibrary, type Source } from "../state/library";
-import { useSettings, type AnimeUpscale, type AudioMode, type SubtitleBackground, type SubtitleColor, type SubtitleFont, type VideoQuality } from "../state/settings";
-import { fileProgress, useTorrents } from "../state/torrents";
+import { systemFilms, useSettings, type AnimeUpscale, type AudioMode, type SubtitleBackground, type SubtitleColor, type SubtitleFont, type VideoQuality } from "../state/settings";
+import { calmTorrentPolling, fileProgress, useTorrents } from "../state/torrents";
 import { useUi, type PlayerSession } from "../state/ui";
 import { report } from "../lib/journal";
 import { audioFiltersBroken, mpv, noteAudioFiltersBroken } from "../lib/mpv";
@@ -102,6 +102,7 @@ import { SubtitleAligner } from "./player/SubtitleAligner";
 import { SubtitleEditor } from "./player/SubtitleEditor";
 import { SubtitleLayer, type LineLook } from "./player/SubtitleLayer";
 import { useCueText } from "./player/useCueText";
+import { useHot, useOnBattery } from "./player/usePower";
 import { useSubtitleSync } from "./player/useSubtitleSync";
 import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
@@ -167,7 +168,8 @@ const upscaleMaxHeight = 1100;
 const upscaleLevels: AnimeUpscale[] = ["off", "normal", "max"];
 const qualityProperties: Record<VideoQuality, [string, unknown][]> = {
   high: [["scale", "ewa_lanczossharp"], ["dscale", "mitchell"], ["cscale", "spline36"], ["deband", true]],
-  balanced: [["scale", "spline36"], ["dscale", "mitchell"], ["cscale", "spline36"], ["deband", false]],
+  // Two thirds of the work of "high" is its scaler, and next to spline36 it is hard to tell. A tablet does without debanding.
+  balanced: [["scale", "spline36"], ["dscale", "mitchell"], ["cscale", "spline36"], ["deband", !isAndroid]],
   // OpenGL ES cannot smooth 16-bit textures, so mpv drops plain bilinear on 10-bit video there and shows raw pixels.
   fast: isAndroid
     ? [["scale", "catmull_rom"], ["dscale", "catmull_rom"], ["cscale", "catmull_rom"], ["deband", false]]
@@ -369,6 +371,8 @@ const stuckEndSeconds = 1.5;
 const stuckEndWaitMs = 2500;
 const interpolationLimitSeconds = 1.5;
 const clockStepSeconds = 0.25;
+/** With the controls hidden the clock only decides about the skip button and the next episode. */
+const hiddenClockStepSeconds = 0.9;
 const naturalStepSeconds = 2;
 const upNextTailSeconds = 40;
 const upNextCountdownSeconds = 10;
@@ -916,6 +920,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const [buffering, setBuffering] = useState(true);
   const [current, setCurrent] = useState(0);
   const shownTime = useRef(0);
+  /** The film plays and nothing of the interface is on the screen. */
+  const watchingOnly = useRef(false);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState<{ start: number; end: number }[]>([]);
   const [failed, setFailed] = useState(false);
@@ -1270,7 +1276,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     }
   }, [usingMpv, settings.subtitleFont, settings.subtitleColor, settings.subtitleBackground, settings.subtitlePosition, generation]);
 
-  useEffect(() => setSessionQuality(settings.videoQuality), [settings.videoQuality]);
+  const onBattery = useOnBattery();
+  const hot = useHot();
+  const wantedQuality: VideoQuality =
+    hot && settings.autoSimplify ? "fast" : onBattery && settings.saveBattery && !isAndroid && settings.videoQuality === "high" ? "balanced" : settings.videoQuality;
+  useEffect(() => setSessionQuality(wantedQuality), [wantedQuality]);
 
   useEffect(() => {
     if (!usingMpv) return;
@@ -1287,6 +1297,15 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     if (!usingMpv) return;
     void mpv.upscale(upscaleLevel).catch(() => undefined);
   }, [usingMpv, upscaleLevel, generation]);
+  // Until it is known whether this is anime, a wish to upscale it counts: a film is better started where it stays.
+  const mayUpscale = settings.animeUpscale !== "off" && (titleDetails.loading || upscaleLevel !== "off");
+  useEffect(() => {
+    if (!isAndroid) return;
+    void backend.deviceSystemPicture(systemFilms(settings, mayUpscale)).catch(() => undefined);
+  }, [settings.systemPicture, settings.videoQuality, mayUpscale]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (hot && usingMpv && settings.autoSimplify) toast(t("player.heat"), "info");
+  }, [hot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!usingMpv) return;
@@ -1355,7 +1374,9 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       }
     };
     void load();
-    const timer = setInterval(() => void load(), pieceRefreshMs);
+    const timer = setInterval(() => {
+      if (!watchingOnly.current) void load();
+    }, pieceRefreshMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -2270,6 +2291,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   });
 
   const controlsShown = controlsVisible || !playing || menu !== null || failed;
+  const onlyWatching = mini || (!controlsShown && !buffering && !statsShown && !onlinePanel && !editorShown && aligner === null);
+  watchingOnly.current = onlyWatching;
+  useEffect(() => {
+    if (usingMpv) void mpv.quiet(onlyWatching).catch(() => undefined);
+    calmTorrentPolling(onlyWatching);
+    if (!onlyWatching) setCurrent(filmTime());
+    return () => {
+      void (usingMpv && mpv.quiet(false).catch(() => undefined));
+      calmTorrentPolling(false);
+    };
+  }, [onlyWatching, usingMpv, filmTime]);
   const skipKey = skippable ? `${skippable.kind}:${skippable.start}` : null;
   const [skipFresh, setSkipFresh] = useState(false);
 
@@ -3334,7 +3366,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           setSessionQuality(next);
           toast(t("player.quality.simplified"), "info", {
             label: t("player.quality.restore"),
-            run: () => setSessionQuality(useSettings.getState().videoQuality),
+            run: () => setSessionQuality(wantedQuality),
           });
         })
         .catch(() => {
@@ -3641,7 +3673,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           if (rate > fastRate) fastSeconds.current += step;
         }
       }
-      if (Math.abs(time - shownTime.current) < clockStepSeconds) return;
+      if (Math.abs(time - shownTime.current) < (watchingOnly.current ? hiddenClockStepSeconds : clockStepSeconds)) return;
       shownTime.current = time;
       setCurrent(time);
     },

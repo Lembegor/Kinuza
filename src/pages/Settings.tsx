@@ -515,6 +515,15 @@ export default function Settings() {
             <Toggle label={t("settings.player.autoSimplify")} checked={settings.autoSimplify} onChange={(value) => settings.patch({ autoSimplify: value })} />
           </div>
         )}
+        {mpv.supported && !isAndroid && (
+          <div className="setting">
+            <div>
+              <strong>{t("settings.player.saveBattery")}</strong>
+              <p>{t("settings.player.saveBattery.note")}</p>
+            </div>
+            <Toggle label={t("settings.player.saveBattery")} checked={settings.saveBattery} onChange={(value) => settings.patch({ saveBattery: value })} />
+          </div>
+        )}
         {isAndroid && (
           <div className="setting">
             <div>
