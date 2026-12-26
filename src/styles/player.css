@@ -516,6 +516,63 @@
   animation: fade 0.15s;
 }
 
+/* A fixed width, so the bar does not shift under the changing number. */
+.player__level {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 260px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: rgba(8, 8, 11, 0.78);
+  color: #fff;
+  pointer-events: none;
+  animation: fade 0.12s;
+}
+
+/* A name of its own: `fade` played backwards would count as the animation that has already run. */
+.player__level.is-leaving {
+  animation: level-leaves 0.2s forwards;
+}
+
+@keyframes level-leaves {
+  to {
+    opacity: 0;
+  }
+}
+
+.player__level svg {
+  flex: none;
+}
+
+.player__level-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+}
+
+.player__level-track i {
+  display: block;
+  height: 100%;
+  background: #fff;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.player__level strong {
+  width: 32px;
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .seek__chapter {
   position: absolute;
   top: 0;

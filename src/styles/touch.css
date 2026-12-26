@@ -8,6 +8,8 @@
 }
 
 html.is-android {
+  /* The web view paints a blue box over whatever is pressed. The press is shown below, in Kinuza's own way. */
+  -webkit-tap-highlight-color: transparent;
   --titlebar-height: calc(56px + var(--safe-top));
   /* Wide enough for the longest label with the larger text many people set on tablets. */
   --sidebar-width: calc(116px + var(--safe-left));
@@ -99,11 +101,19 @@ html.is-android *:not(.trailer) {
     min-height: 44px;
   }
 
-  /* A tap leaves :hover behind, so nothing may stay lifted after it. */
-  .poster-card:hover .poster-card__art,
-  .poster-card:hover .poster-actions,
-  .poster-slot:hover .poster-slot__dismiss {
-    transform: none;
+  /* What a finger is on. Rules with :hover do not apply here at all (vite.config.ts). */
+  button:not(:disabled):active,
+  a:active,
+  [role="button"]:active:not(:has(button:active, a:active)) {
+    filter: brightness(1.25);
+  }
+
+  .icon-button:active:not(:disabled),
+  .player__back:active,
+  .player__button:active:not(:disabled),
+  .player__menu-item:active:not(:disabled),
+  .sidebar__link:active:not(.active) {
+    background: rgba(255, 255, 255, 0.14);
   }
 
   /* Hidden buttons must not catch taps meant for the card: a long press shows them (lib/touchHold.ts). */
@@ -157,13 +167,45 @@ html.is-android *:not(.trailer) {
     height: 40px;
   }
 
-  .seek__track,
-  .seek:hover .seek__track {
+  .seek__track {
     height: 6px;
   }
 
   .seek__thumb {
-    opacity: 1;
+    transform: scale(1);
+  }
+
+  .seek.is-dragging .seek__track {
+    height: 8px;
+  }
+
+  .seek.is-dragging .seek__thumb {
+    transform: scale(1.35);
+  }
+
+  /* The empty shade around the buttons is still the picture: swipes and taps there reach it. */
+  .player.is-full:not(.is-idle) .player__top,
+  .player.is-full:not(.is-idle) .player__title,
+  .player.is-full:not(.is-idle) .player__bottom {
+    pointer-events: none;
+  }
+
+  .player.is-full:not(.is-idle) .player__top > :not(.player__title),
+  .player.is-full:not(.is-idle) .player__bottom > * {
+    pointer-events: auto;
+  }
+
+  /* The line stays thin, the place to grab it does not. */
+  .cast-seek__track::after {
+    content: "";
+    position: absolute;
+    inset: -11px 0;
+  }
+
+  /* Clear of the finger. */
+  .seek__tooltip {
+    bottom: 46px;
+    font-size: 14px;
   }
 }
 

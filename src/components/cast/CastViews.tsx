@@ -140,6 +140,7 @@ function SeekLine({ position, duration, onSeek }: { position: number; duration: 
           onSeek(valueAt(event));
           setDrag(null);
         }}
+        onPointerCancel={() => setDrag(null)}
       >
         <i style={{ width: `${share * 100}%` }} />
         <b style={{ left: `${share * 100}%` }} />
@@ -368,6 +369,7 @@ export function CastPlayer() {
                   void setVolume(Number((event.target as HTMLInputElement).value));
                   setVolumeShown(null);
                 }}
+                onPointerCancel={() => setVolumeShown(null)}
                 onKeyUp={(event) => {
                   void setVolume(Number((event.target as HTMLInputElement).value));
                   setVolumeShown(null);

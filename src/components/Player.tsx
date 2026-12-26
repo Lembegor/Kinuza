@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -94,6 +94,7 @@ import { recordActivity, titleOf } from "../state/activity";
 import { warmFile } from "../state/warmup";
 import { placementFor, usePlayerPlacement, type Placement } from "../state/playerPlacement";
 import { usePlayerHost } from "./player/usePlayerHost";
+import { LevelGauge, type LevelGaugeHandle } from "./player/LevelGauge";
 import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
 import { cutName, pictureBadge, pictureMarks, releaseCut, sourceName, voiceGroups } from "../lib/releaseNames";
@@ -136,7 +137,8 @@ const zoomMax = 3;
 const aspectChoices = ["auto", "16:9", "4:3", "21:9", "2.35:1", "1:1"] as const;
 type AspectChoice = (typeof aspectChoices)[number];
 const thumbnailWidth = 240;
-const thumbnailHoverDelayMs = 90;
+// A tablet decodes the film and draws the thumbnail on the same few cores, so it waits until the finger rests.
+const thumbnailHoverDelayMs = isAndroid ? 250 : 90;
 const thumbnailBuckets = 160;
 // A preview takes a tablet most of a second, so a swipe may only ask for a new one now and then.
 const scrubPreviewStepSeconds = 5;
@@ -687,6 +689,27 @@ function SeekPreview({ time, thumbnail }: { time: number; thumbnail: (seconds: n
   );
 }
 
+interface ScrubReadoutHandle {
+  show: (scrub: { time: number; from: number } | null) => void;
+}
+
+/** Where a sideways swipe would take the film. It keeps its own state: the finger moves far more often than the player should draw. */
+function ScrubReadout({ ref, thumbnail }: { ref: Ref<ScrubReadoutHandle>; thumbnail: ((seconds: number) => Promise<string>) | null }) {
+  const [scrub, show] = useState<{ time: number; from: number } | null>(null);
+  useImperativeHandle(ref, () => ({ show }), []);
+  if (!scrub) return null;
+  return (
+    <div className="player__scrub">
+      {thumbnail && <SeekPreview time={Math.round(scrub.time / scrubPreviewStepSeconds) * scrubPreviewStepSeconds} thumbnail={thumbnail} />}
+      <strong>{formatClock(scrub.time)}</strong>
+      <span>
+        {scrub.time >= scrub.from ? "+" : "−"}
+        {formatClock(Math.abs(scrub.time - scrub.from))}
+      </span>
+    </div>
+  );
+}
+
 function SeekBar({
   current,
   duration,
@@ -697,6 +720,7 @@ function SeekBar({
   rate,
   thumbnail,
   onSeek,
+  onHold,
 }: {
   current: number;
   duration: number;
@@ -707,8 +731,10 @@ function SeekBar({
   rate: number;
   thumbnail: ((seconds: number) => Promise<string>) | null;
   onSeek: (time: number) => void;
+  onHold: (held: boolean) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLSpanElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const anchor = useRef({ time: current, at: performance.now() });
@@ -749,19 +775,41 @@ function SeekBar({
     return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
   };
 
+  // Near its ends the bar has no room for a centred tooltip, and the screen would cut it off.
+  useLayoutEffect(() => {
+    const tooltip = tooltipRef.current;
+    const width = trackRef.current?.clientWidth ?? 0;
+    if (!tooltip || hover === null || width === 0) return;
+    const half = Math.min(tooltip.offsetWidth, width) / 2;
+    tooltip.style.left = `${Math.min(width - half, Math.max(half, hover * width))}px`;
+  });
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag(ratioAt(event.clientX));
+    const ratio = ratioAt(event.clientX);
+    setHover(ratio);
+    setDrag(ratio);
+    onHold(true);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary) return;
     const ratio = ratioAt(event.clientX);
     setHover(ratio);
     if (drag !== null) setDrag(ratio);
   };
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (drag === null) return;
+    if (drag === null || !event.isPrimary) return;
     onSeek(ratioAt(event.clientX) * duration);
     setDrag(null);
+    onHold(false);
+  };
+  // Android takes the finger over for its own gestures: the film stays where it was.
+  const onPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (drag === null || !event.isPrimary) return;
+    setDrag(null);
+    setHover(null);
+    onHold(false);
   };
 
   const safeDuration = duration > 0 ? duration : 1;
@@ -773,6 +821,7 @@ function SeekBar({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onPointerLeave={() => setHover(null)}
     >
       <div className="seek__track">
@@ -791,7 +840,7 @@ function SeekBar({
         <i className="seek__thumb" />
       </div>
       {hover !== null && duration > 0 && (
-        <span className={`seek__tooltip ${thumbnail ? "has-preview" : ""}`} style={{ left: `${hover * 100}%` }}>
+        <span className={`seek__tooltip ${thumbnail ? "has-preview" : ""}`} ref={tooltipRef}>
           {thumbnail && <SeekPreview time={previewAt(drag ?? hover)} thumbnail={thumbnail} />}
           {formatClock((drag ?? hover) * duration)}
           {(() => {
@@ -2123,26 +2172,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     return () => void backend.deviceFullscreen(false).catch(() => undefined);
   }, [placement]);
 
-  const [scrubbing, setScrubbing] = useState<{ time: number; from: number } | null>(null);
-  const levelChange = useRef({ brightness: 0, volume: 0, busy: false });
-  const adjustLevel = (kind: "brightness" | "volume", change: number) => {
-    const level = levelChange.current;
-    level[kind] += change;
-    if (level.busy) return;
-    const step = level[kind];
-    level[kind] = 0;
-    level.busy = true;
-    void backend
-      .deviceAdjust(kind, step)
-      .then((value) => {
-        if (value === null) return;
-        const percent = Math.round(value * 100);
-        showHint(kind === "volume" ? t("player.hint.volume", { percent }) : t("player.hint.brightness", { percent }));
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        level.busy = false;
-      });
+  const levelGauge = useRef<LevelGaugeHandle>(null);
+  const scrubReadout = useRef<ScrubReadoutHandle>(null);
+  const holdSeekBar = (held: boolean) => {
+    wakeControls();
+    if (held) clearTimeout(hideTimer.current);
   };
   const touchControls = useTouchControls({
     toggleControls: () => {
@@ -2172,12 +2206,17 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       return true;
     },
     scrubFrom: () => (Number.isFinite(filmLength()) && filmLength() > 0 ? { time: filmTime(), duration: filmLength() } : null),
-    scrub: (time, from) => setScrubbing({ time, from }),
+    scrub: (time, from) => scrubReadout.current?.show({ time, from }),
     scrubEnd: (time) => {
-      setScrubbing(null);
+      scrubReadout.current?.show(null);
       if (time !== null) seekTo(time);
     },
-    adjust: adjustLevel,
+    levelFrom: (kind) => {
+      setHint(null);
+      levelGauge.current?.start(kind);
+    },
+    level: (change) => levelGauge.current?.move(change),
+    levelEnd: () => levelGauge.current?.end(),
     fill: (on) => {
       const [width, height] = resolution.split("×").map(Number);
       const area = rootRef.current?.getBoundingClientRect();
@@ -3709,22 +3748,10 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         ) : null}
       </div>
 
-      {scrubbing && (
-        <div className="player__scrub">
-          {thumbnail && <SeekPreview time={Math.round(scrubbing.time / scrubPreviewStepSeconds) * scrubPreviewStepSeconds} thumbnail={thumbnail} />}
-          <strong>{formatClock(scrubbing.time)}</strong>
-          <span>
-            {scrubbing.time >= scrubbing.from ? "+" : "−"}
-            {formatClock(Math.abs(scrubbing.time - scrubbing.from))}
-          </span>
-        </div>
-      )}
+      <ScrubReadout ref={scrubReadout} thumbnail={thumbnail} />
+      <LevelGauge ref={levelGauge} />
 
-      {hint && (
-        <div className="player__hint" key={hint.id}>
-          {hint.text}
-        </div>
-      )}
+      {hint && <div className="player__hint">{hint.text}</div>}
 
       {!failed && (media.installing || (silentAudio && media.ffmpegInstalled === false)) && (
         <div className="player__notice">
@@ -3927,10 +3954,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           buffered={bufferedAhead}
           pieces={pieces}
           chapters={chapters}
-          advancing={playing && !buffering && !ended}
+          advancing={playing && !buffering && !ended && controlsShown}
           rate={rate}
           thumbnail={thumbnail}
           onSeek={seekTo}
+          onHold={holdSeekBar}
         />
         <div className="player__controls">
           <button

@@ -60,7 +60,7 @@ class VideoSurface(private val activity: Activity) : SurfaceView(activity), Surf
         applyFrameRate()
     }
 
-    private fun applyFrameRate() = SystemPicture.applyFrameRate(holder.surface, fps)
+    private fun applyFrameRate() = SystemPicture.applyFrameRate(holder.surface, fps, display)
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         nativeCreated(holder.surface)

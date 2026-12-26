@@ -1,4 +1,5 @@
 import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import type { LevelKind } from "./LevelGauge";
 
 const moveStartsPx = 14;
 const doubleTapMs = 300;
@@ -21,7 +22,9 @@ export interface TouchActions {
   scrubFrom: () => { time: number; duration: number } | null;
   scrub: (time: number, from: number) => void;
   scrubEnd: (time: number | null) => void;
-  adjust: (kind: "brightness" | "volume", change: number) => void;
+  levelFrom: (kind: LevelKind) => void;
+  level: (change: number) => void;
+  levelEnd: () => void;
   fill: (on: boolean) => void;
 }
 
@@ -57,6 +60,7 @@ export function useTouchControls(actions: TouchActions) {
       const current = touch.current;
       if (current?.mode === "hold") latest.current.holdSpeed(false);
       if (current?.mode === "scrub") latest.current.scrubEnd(keep ? current.target : null);
+      if (current?.mode === "level") latest.current.levelEnd();
       touch.current = null;
     };
 
@@ -121,6 +125,7 @@ export function useTouchControls(actions: TouchActions) {
               current.duration = film?.duration ?? 0;
             } else {
               current.mode = "level";
+              latest.current.levelFrom(current.x - area.left < area.width / 2 ? "brightness" : "volume");
             }
             current.lastY = event.clientY;
             current.x = event.clientX;
@@ -133,7 +138,7 @@ export function useTouchControls(actions: TouchActions) {
           } else if (current.mode === "level") {
             const change = (current.lastY - event.clientY) / (area.height * 0.8);
             current.lastY = event.clientY;
-            latest.current.adjust(current.x - area.left < area.width / 2 ? "brightness" : "volume", change);
+            latest.current.level(change);
           }
         },
         onPointerUp(event: ReactPointerEvent<HTMLElement>) {

@@ -474,6 +474,19 @@
   text-align: left;
 }
 
+/* One line: the season stays whole and a long episode name gives way. */
+.continue-card__text .poster-card__meta span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.continue-card__text .poster-card__meta span + span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .continue-card__text:hover .poster-card__title {
   text-decoration: underline;
   text-underline-offset: 3px;

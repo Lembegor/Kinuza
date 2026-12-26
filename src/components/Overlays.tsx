@@ -46,8 +46,8 @@ function ToastItem({ toast }: { toast: Toast }) {
     <div
       className={`toast toast--${toast.kind}`}
       role={toast.kind === "error" ? "alert" : "status"}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
       onFocus={() => setHovered(true)}
       onBlur={() => setHovered(false)}
     >

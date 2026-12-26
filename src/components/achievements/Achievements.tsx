@@ -233,7 +233,7 @@ export function AchievementCelebrations() {
 
   if (welcome) {
     return (
-      <div className="celebration is-welcome" role="status" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div className="celebration is-welcome" role="status" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
         <button className="celebration__close" aria-label={t("achievements.close")} onClick={close}>
           <X size={15} />
         </button>
@@ -255,7 +255,7 @@ export function AchievementCelebrations() {
 
   if (grouped) {
     return (
-      <div className="celebration is-group" role="status" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div className="celebration is-group" role="status" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
         <button className="celebration__close" aria-label={t("achievements.close")} onClick={close}>
           <X size={15} />
         </button>
@@ -280,7 +280,7 @@ export function AchievementCelebrations() {
   const state: AchievementState = shown?.find((item) => item.def.id === current.id) ?? { def, value: 0, tier: current.tier, unlocked: [] };
   const goal = def.tiers[current.tier - 1];
   return (
-    <div className={`celebration is-single`} role="status" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <div className={`celebration is-single`} role="status" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <button className="celebration__close" aria-label={t("achievements.close")} onClick={close}>
         <X size={15} />
       </button>

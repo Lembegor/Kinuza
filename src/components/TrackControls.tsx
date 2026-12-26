@@ -141,7 +141,7 @@ export function RatingStars({ title }: { title: TitleRef }) {
   };
 
   return (
-    <div className={`rating-stars ${rating !== null ? "is-rated" : ""} ${hover !== null ? "is-picking" : ""}`} onMouseLeave={() => setHover(null)} onKeyDown={onKeyDown}>
+    <div className={`rating-stars ${rating !== null ? "is-rated" : ""} ${hover !== null ? "is-picking" : ""}`} onPointerLeave={() => setHover(null)} onKeyDown={onKeyDown}>
       <span className="rating-stars__label">{t("library.rating.mine")}</span>
       <div className={`rating-stars__row ${burst ? "is-burst" : ""}`}>
         {Array.from({ length: maxRating }, (_, index) => {
@@ -153,8 +153,11 @@ export function RatingStars({ title }: { title: TitleRef }) {
               aria-pressed={value === rating}
               className={`${value <= shown ? "is-on" : ""} ${value === hover ? "is-aim" : ""}`}
               style={{ "--i": index } as React.CSSProperties}
-              onMouseEnter={() => setHover(value)}
-              onFocus={() => setHover(value)}
+              onPointerEnter={() => setHover(value)}
+              onFocus={(event) => {
+                // Only for the keyboard: a tap focuses the star too, and it would stay lit after the rating is taken back.
+                if (event.currentTarget.matches(":focus-visible")) setHover(value);
+              }}
               onBlur={() => setHover(null)}
               onClick={() => choose(value === rating ? null : value)}
             >

@@ -28,6 +28,7 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.concurrent.Executors
+import kotlin.math.sqrt
 
 @InvokeArg
 class ShownArgs { var shown: Boolean = false }
@@ -434,9 +435,14 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
         } else {
             Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         }
-        params.screenBrightness = (now + change).coerceIn(0.01f, 1f)
-        activity.window.attributes = params
-        return params.screenBrightness
+        // The eye sees the square root of the light, so even steps of light would jump at the dark end.
+        val seen = sqrt(((now - DARKEST) / (1 - DARKEST)).coerceIn(0f, 1f))
+        val next = (seen + change).coerceIn(0f, 1f)
+        if (change != 0f) {
+            params.screenBrightness = DARKEST + (1 - DARKEST) * next * next
+            activity.window.attributes = params
+        }
+        return next
     }
 
     @Command
@@ -493,6 +499,8 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
 
     private companion object {
         const val NOTIFY_REQUEST = 71
+        /** Zero would switch some screens off. */
+        const val DARKEST = 0.01f
     }
 
     private fun hdrTypes(display: Display?): List<Int> {

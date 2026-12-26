@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceView
@@ -175,7 +176,7 @@ class SystemPicture(
 
     fun setFrameRate(value: Float) {
         fps = value
-        view?.let { applyFrameRate(it.holder.surface, value) }
+        view?.let { applyFrameRate(it.holder.surface, value, it.display) }
     }
 
     fun place(x: Int, y: Int, width: Int, height: Int) {
@@ -307,8 +308,13 @@ class SystemPicture(
             "av1" to MimeTypes.VIDEO_AV1,
         )
 
-        fun applyFrameRate(surface: Surface, fps: Float) {
+        /**
+         * On a display with a single refresh rate there is nothing to ask for, and Android would still slow the whole app
+         * down to the film's rate: every gesture and animation over the film at 24 or 30 frames a second.
+         */
+        fun applyFrameRate(surface: Surface, fps: Float, display: Display?) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !surface.isValid) return
+            if (display != null && display.supportedModes.distinctBy { Math.round(it.refreshRate) }.size < 2) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
             } else {
