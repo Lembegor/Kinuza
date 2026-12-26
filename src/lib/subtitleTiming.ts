@@ -37,10 +37,20 @@ function knownRate(fps: number): number | null {
   return near.off <= nearRate ? near.rate : null;
 }
 
-/** The speed two frame rates speak for; 1 when either is unknown or they are the same. */
+/**
+ * The speed two frame rates speak for; 1 when either is unknown or they are the same. 23.976 and 24 count as the same: films
+ * labelled either way mostly run equally long, and where they do not, the sound tells.
+ */
 export function scaleBetween(subtitleFps: number, filmFps: number): number {
   const [made, played] = [knownRate(subtitleFps), knownRate(filmFps)];
-  return made && played ? made / played : 1;
+  return made && played && Math.abs(made / played - 1) > 0.002 ? made / played : 1;
+}
+
+/** What to start with before anything was heard: the speed of the frame rates, if the lines still end within the film. */
+export function likelyTiming(cues: Cue[], subtitleFps: number, filmFps: number, filmSeconds: number): SubtitleTiming {
+  const scale = scaleBetween(subtitleFps, filmFps);
+  const last = cues.reduce((end, cue) => Math.max(end, cue.end), 0);
+  return scale !== 1 && filmSeconds > 0 && last * scale <= filmSeconds + 5 ? { scale, shift: 0 } : asWritten;
 }
 
 /** Whether a subtitle was made for the film's frame rate, give or take 23.976 for 24; null when one of them is unknown. */

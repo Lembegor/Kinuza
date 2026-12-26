@@ -29,7 +29,8 @@ interface Options {
   /** The whole film is on the disk. */
   complete: boolean;
   buffered: TimeRange[];
-  onFit: (timing: SubtitleTiming, byHand: boolean) => void;
+  /** `sure` is false while only one part of the film could be heard, which leaves the speed open. */
+  onFit: (timing: SubtitleTiming, byHand: boolean, sure: boolean) => void;
   onGiveUp: (state: "short" | "unsure", byHand: boolean) => void;
 }
 
@@ -75,7 +76,7 @@ export function useSubtitleSync(options: Options): { state: SyncState; run: () =
       if (!current()) return;
       heard.current.settled = fit.wide;
       setState("fitted");
-      latest.current.onFit({ scale: fit.scale, shift: Math.round(fit.shift * 100) / 100 }, byHand);
+      latest.current.onFit({ scale: fit.scale, shift: Math.round(fit.shift * 100) / 100 }, byHand, fit.wide);
     } catch (error) {
       if (!current()) return;
       const outcome = String(error).includes("sync_too_little") ? "short" : "unsure";

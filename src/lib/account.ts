@@ -5,6 +5,8 @@ export interface SavedSubtitleTiming {
   shift: number;
   delay: number;
   at: number;
+  /** Only guessed so far: the film is listened to again the next time. */
+  guess?: boolean;
 }
 
 /** A subtitle from the internet that was chosen for a film or an episode. */

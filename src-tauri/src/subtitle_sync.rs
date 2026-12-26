@@ -23,7 +23,7 @@ const WIDE_PIECES: usize = 4;
 const WIDE_LEAST_PIECES: usize = 3;
 /// Pieces this far apart, as a share of the film, tell 23.976 from 24 frames a second.
 const WIDE_SPREAD: f64 = 0.35;
-const NEAR_PIECE: f64 = 180.0;
+const NEAR_PIECE: f64 = 300.0;
 const NEAR_LEAST: f64 = 90.0;
 /// How much better than any other place the best one has to be. Subtitles of another film stay below both.
 const WIDE_LEAD: f32 = 0.08;
@@ -265,7 +265,8 @@ fn fit(pieces: &[Piece], cues: &[SyncCue], expected: f64, wide: bool) -> Option<
     (best.lead >= if wide { WIDE_LEAD } else { NEAR_LEAD }).then_some(Fit { scale: best.scale, shift: best.shift, lead: best.lead, wide })
 }
 
-/// Where to listen: spread over the film when enough of it is here, else the one place with the most talk.
+/// Where to listen: spread over what is here of the film, or the one place there is. The second answer is whether the places
+/// lie far enough apart to trust the speed.
 fn places(available: &[Range], cues: &[SyncCue], scale: f64, film_seconds: f64) -> (Vec<Range>, bool) {
     let talk = |from: f64, length: f64| -> f64 {
         cues.iter().map(|cue| ((spoken_end(cue) * scale).min(from + length) - (cue.start * scale).max(from)).max(0.0)).sum()
@@ -299,6 +300,10 @@ fn places(available: &[Range], cues: &[SyncCue], scale: f64, film_seconds: f64) 
     let spread = picked.last().map_or(0.0, |last| last.start - picked[0].start);
     if picked.len() >= WIDE_LEAST_PIECES && spread >= film_seconds * WIDE_SPREAD {
         return (picked, true);
+    }
+    // Not far enough apart to tell near speeds, but more speech than one place has: some scenes are all noise and music.
+    if picked.len() >= 2 {
+        return (picked, false);
     }
     let longest = available.iter().map(|range| range.end.min(film_seconds) - range.start.max(0.0)).fold(0.0, f64::max);
     let length = longest.min(NEAR_PIECE);
@@ -430,7 +435,7 @@ mod tests {
     fn one_place_gives_the_shift_at_the_expected_speed() {
         let cues = talk(3);
         let (spots, wide) = places(&[Range { start: 0.0, end: 400.0 }], &cues, 1.0, FILM);
-        assert!(!wide && spots.len() == 1);
+        assert!(!wide && !spots.is_empty());
         let found = fit(&heard(&cues, &spots), &moved(&cues, 1.0, 4.0), 1.0, false).expect("a confident answer");
         assert_eq!(found.scale, 1.0);
         // Bursts of noise begin less sharply than words: on real speech the error is smaller.

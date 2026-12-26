@@ -72,7 +72,7 @@ import {
   type SubtitleLabel,
 } from "../lib/subtitles";
 import { dualLayoutOf, swapped, type SubtitleSlot } from "../lib/dualSubtitles";
-import { asWritten, filmTimeOf, isAsWritten, retimeSubtitles, sameRate, scaleBetween, spokenLines, type SubtitleTiming } from "../lib/subtitleTiming";
+import { asWritten, filmTimeOf, isAsWritten, likelyTiming, retimeSubtitles, sameRate, scaleBetween, spokenLines, type SubtitleTiming } from "../lib/subtitleTiming";
 import { imageUrl, tmdb, type Episode } from "../lib/tmdb";
 import { useAsync } from "../lib/useAsync";
 import { pickInitialSource, sortSources } from "../lib/sources";
@@ -206,6 +206,7 @@ const subtitleMarginPercent = 7.5;
 const keptTimings = 12;
 const keptOnlineSubtitles = 30;
 const noticedShiftSeconds = 0.15;
+const worthTellingSeconds = 1.5;
 const longestDelaySeconds = 600;
 const skipOfferEndsSeconds = 2;
 const skipOfferShownMs = 6000;
@@ -2669,13 +2670,13 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   };
 
   /** The delay belongs to the subtitle: one from outside keeps its own, those in the file share the title's. */
-  const rememberTiming = (outside: OutsideSubtitle, delay: number) => {
+  const rememberTiming = (outside: OutsideSubtitle, delay: number, guess = false) => {
     if (!source) return;
     const kept = Object.entries(useLibrary.getState().preferences[preferencesKey]?.subtitleTimings ?? {})
       .filter(([key]) => key !== timingKey(outside.key))
       .sort(([, a], [, b]) => b.at - a.at)
       .slice(0, keptTimings - 1);
-    rememberForTitle(session.title, { subtitleTimings: { ...Object.fromEntries(kept), [timingKey(outside.key)]: { ...outside.timing, delay, at: Date.now() } } });
+    rememberForTitle(session.title, { subtitleTimings: { ...Object.fromEntries(kept), [timingKey(outside.key)]: { ...outside.timing, delay, at: Date.now(), guess } } });
   };
   const timingKey = (key: string) => `${source?.infoHash.slice(0, 12)}:${source?.fileIndex}|${key}`;
 
@@ -2709,7 +2710,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     return turn;
   };
 
-  const retime = (timing: SubtitleTiming, slot: SubtitleSlot = "main") => {
+  const retime = (timing: SubtitleTiming, slot: SubtitleSlot = "main", guess = false) => {
     const outside = (slot === "main" ? externalSubtitle : secondOutside).current;
     if (!outside) return;
     const next = { ...outside, timing };
@@ -2722,7 +2723,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       secondOutside.current = next;
       setSecondDelay(0);
     }
-    rememberTiming(next, 0);
+    rememberTiming(next, 0, guess);
     void showOutside(next, slot).catch((error) => toast(describeError(error), "error"));
   };
 
@@ -2769,10 +2770,11 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       label,
       text,
       cues: parsed,
-      timing: saved ? { scale: saved.scale, shift: saved.shift } : asWritten,
+      timing: saved ? { scale: saved.scale, shift: saved.shift } : from.exact ? asWritten : likelyTiming(parsed, from.fps ?? 0, filmFps, filmLength()),
       fps: from.fps ?? 0,
-      exact: from.exact === true || saved !== undefined,
+      exact: from.exact === true || (saved !== undefined && !saved.guess),
     };
+    if (!saved && !isAsWritten(outside.timing)) rememberTiming(outside, 0, true);
     if (from.slot === "second") {
       setSecondaryEmbedded(null);
       setSecondaryCues([]);
@@ -2923,6 +2925,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         };
   const mainJob = useMemo(() => jobOf(outsideSubtitle), [outsideSubtitle?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
   const secondJob = useMemo(() => jobOf(outsideSecond), [outsideSecond?.key, source?.id, filmFps, originalSound]); // eslint-disable-line react-hooks/exhaustive-deps
+  const announcedFit = useRef<Record<SubtitleSlot, string>>({ main: "", second: "" });
   const syncOptions = (slot: SubtitleSlot) => {
     const shownOutside = slot === "main" ? outsideSubtitle : outsideSecond;
     return {
@@ -2931,7 +2934,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       filmSeconds: filmLength,
       complete: fileProgress(torrent, source?.fileIndex ?? 0) >= 1,
       buffered,
-      onFit: (timing: SubtitleTiming, byHand: boolean) => {
+      onFit: (timing: SubtitleTiming, byHand: boolean, sure: boolean) => {
         const outside = (slot === "main" ? externalSubtitle : secondOutside).current;
         if (!outside) return;
         const delay = slot === "main" ? subtitleDelay : secondDelay;
@@ -2940,10 +2943,14 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         const sameSpeed = Math.abs(timing.scale - outside.timing.scale) < 1e-6;
         if (sameSpeed && Math.abs(moved) < noticedShiftSeconds) {
           if (byHand) showHint(t("player.sync.already"));
+          if (sure) rememberTiming(outside, delay);
           return;
         }
         const before = outside.timing;
-        retime(timing, slot);
+        retime(timing, slot, !sure);
+        // The first time is news; what is refined later, as more of the film arrives, is not.
+        if (!byHand && announcedFit.current[slot] === outside.key && Math.abs(moved) < worthTellingSeconds) return;
+        announcedFit.current[slot] = outside.key;
         toast(sameSpeed ? t("player.sync.done", { value: formatDelay(Math.round(moved * 10) / 10) }) : t("player.sync.doneSpeed"), "success", {
           label: t("player.sync.undo"),
           run: () => {
