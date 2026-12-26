@@ -162,6 +162,10 @@ impl Host {
     }
 
     /// The new level, 0 to 1.
+    pub async fn insets(&self) -> Option<Value> {
+        self.handle.run_mobile_plugin_async("insets", ()).await.ok()
+    }
+
     pub async fn adjust(&self, kind: &str, change: f64) -> Option<f64> {
         let answer: Value = self.handle.run_mobile_plugin_async("adjust", json!({ "kind": kind, "change": change })).await.ok()?;
         answer.get("level")?.as_f64()

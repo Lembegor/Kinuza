@@ -17,6 +17,7 @@ export interface MainLook {
 /** Sets up two subtitles while both stay in sight: the lines themselves are dragged over the film (SubtitleLayer). */
 export function SubtitleEditor({
   layout,
+  shown,
   look,
   colors,
   styled,
@@ -27,6 +28,8 @@ export function SubtitleEditor({
   onClose,
 }: {
   layout: DualLayout;
+  /** Where the lines really are: a designed subtitle does not move, and the second one makes way for it. */
+  shown: DualLayout;
   look: MainLook;
   colors: Record<SubtitleColor, string>;
   /** The main subtitle has a design of its own. */
@@ -41,6 +44,7 @@ export function SubtitleEditor({
   const change = (part: Partial<DualLayout>) => onLayout({ ...layout, ...part });
   const current = presetOf(layout);
   const together = layout.mainEdge === layout.secondEdge;
+  const clearOf = shown.mainEdge === shown.secondEdge ? shown.mainEdge : null;
 
   const lookRows = (slot: SubtitleSlot) => {
     const second = slot === "second";
@@ -94,7 +98,7 @@ export function SubtitleEditor({
   };
 
   return (
-    <div className={`player__panel subs-editor ${together ? `is-away-from-${layout.mainEdge}` : ""}`} role="dialog" aria-label={t("player.dual.title")}>
+    <div className={`player__panel subs-editor ${clearOf ? `is-away-from-${clearOf}` : ""}`} role="dialog" aria-label={t("player.dual.title")}>
       <div className="player__panel-head">
         <div>
           <strong>{t("player.dual.title")}</strong>

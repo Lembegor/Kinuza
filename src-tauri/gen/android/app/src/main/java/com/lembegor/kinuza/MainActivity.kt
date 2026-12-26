@@ -44,6 +44,7 @@ class MainActivity : TauriActivity() {
         params.bottomMargin = keyboard
         view.layoutParams = params
       }
+      webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('kinuza-insets'))", null)
       ViewCompat.onApplyWindowInsets(view, insets)
     }
   }

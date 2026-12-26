@@ -880,6 +880,12 @@
   padding: 16px 18px;
 }
 
+@media (min-height: 1000px) {
+  .player__panel.subs-editor {
+    max-height: 680px;
+  }
+}
+
 /* Clear of the lines it sets up. */
 .player__panel.subs-editor.is-away-from-bottom {
   top: calc(16px + var(--safe-top, 0px));

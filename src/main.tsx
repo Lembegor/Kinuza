@@ -22,6 +22,7 @@ import { mpv } from "./lib/mpv";
 import { listenForBack } from "./lib/backButton";
 import { guardAppClose } from "./lib/lifecycle";
 import { isAndroid } from "./lib/platform";
+import { followSystemBars } from "./lib/safeArea";
 import { listenForHold } from "./lib/touchHold";
 import { startWatchedCleanup } from "./state/cleanup";
 import { flushActivity } from "./state/activity";
@@ -44,6 +45,7 @@ window.addEventListener("focus", () => void backend.appLog("ui: window got focus
 retryFailedImages();
 listenForBack();
 listenForHold();
+followSystemBars();
 document.documentElement.classList.toggle("is-android", isAndroid);
 if (mpv.supported) void mpv.quit().catch(() => undefined);
 if (!import.meta.env.DEV) {

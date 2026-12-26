@@ -22,6 +22,7 @@ import {
   Maximize,
   PictureInPicture2,
   Minimize,
+  Moon,
   Pause,
   Play,
   RotateCcw,
@@ -80,6 +81,7 @@ import { PlayerEpisodes } from "./PlayerEpisodes";
 import { episodeLayout, inLayout } from "../lib/episodeLayout";
 import { isWatched, titleKey, unitKey, useLibrary, type Source } from "../state/library";
 import { systemFilms, useSettings, type AnimeUpscale, type AudioMode, type SubtitleBackground, type SubtitleColor, type SubtitleFont, type VideoQuality } from "../state/settings";
+import { sleepMinutes, useSleepTimer } from "../state/sleepTimer";
 import { calmTorrentPolling, fileProgress, useTorrents } from "../state/torrents";
 import { useUi, type PlayerSession } from "../state/ui";
 import { report } from "../lib/journal";
@@ -103,6 +105,7 @@ import { SubtitleEditor } from "./player/SubtitleEditor";
 import { SubtitleLayer, type LineLook } from "./player/SubtitleLayer";
 import { useCueText } from "./player/useCueText";
 import { useHot, useOnBattery } from "./player/usePower";
+import { useSleep } from "./player/useSleep";
 import { useSubtitleSync } from "./player/useSubtitleSync";
 import { useTouchControls } from "./player/useTouchControls";
 import { LanguageFlag } from "./LanguageFlag";
@@ -197,6 +200,9 @@ const convertedVideoCodecs = new Set(["mpeg4", "msmpeg4v2", "msmpeg4v3", "mpeg2v
 
 const delayStepSeconds = 0.1;
 const delayLeapSeconds = 1;
+/** The soft shade above the seek bar, and the distance mpv keeps from the lower edge by itself (sub-margin-y, 54 of 720). */
+const controlsShadePx = 40;
+const subtitleMarginPercent = 7.5;
 const keptTimings = 12;
 const keptOnlineSubtitles = 30;
 const noticedShiftSeconds = 0.15;
@@ -1019,6 +1025,10 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   audioTrackNow.current = audioTrack;
   const subtitlesDecided = useRef(false);
   const [hint, setHint] = useState<{ text: string; id: number } | null>(null);
+  const { at: sleepAt, set: setSleepAt } = useSleepTimer();
+  /** Whether the next episode may start by itself. */
+  const goesOn = settings.autoNextEpisode && sleepAt !== "end";
+  useSleep(() => videoRef.current, volume, () => toast(t("player.sleep.done"), "info"));
   const [onlinePanel, setOnlinePanel] = useState(false);
   const [hotkeysShown, setHotkeysShown] = useState(false);
   const [onlineLanguage, setOnlineLanguage] = useState("");
@@ -1622,12 +1632,12 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   const upNextVisible = upNextFrom !== null && current >= upNextFrom && !upNextDismissed && !ended && countdown === null && !failed && !partyRef.current?.blocksNext;
 
   useEffect(() => {
-    if (!upNextVisible || !settings.autoNextEpisode) {
+    if (!upNextVisible || !goesOn) {
       setUpNextLeft(null);
       return;
     }
     setUpNextLeft((value) => value ?? upNextCountdownSeconds);
-  }, [upNextVisible, settings.autoNextEpisode]);
+  }, [upNextVisible, goesOn]);
 
   useEffect(() => {
     if (upNextLeft === null || !playing) return;
@@ -2291,6 +2301,14 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
   });
 
   const controlsShown = controlsVisible || !playing || menu !== null || failed;
+  // mpv does not know of the controls, so its subtitles would stand on the seek bar.
+  useEffect(() => {
+    if (!usingMpv) return;
+    const root = rootRef.current;
+    const bar = root?.querySelector<HTMLElement>(".player__bottom");
+    const covered = placement === "full" && !mini && controlsShown && root && bar ? ((bar.offsetHeight - controlsShadePx) / root.clientHeight) * 100 - subtitleMarginPercent : 0;
+    void mpv.set("sub-pos", Math.round(100 - Math.max(settings.subtitlePosition, covered, 0))).catch(() => undefined);
+  }, [usingMpv, controlsShown, placement, mini, settings.subtitlePosition, generation]);
   const onlyWatching = mini || (!controlsShown && !buffering && !statsShown && !onlinePanel && !editorShown && aligner === null);
   watchingOnly.current = onlyWatching;
   useEffect(() => {
@@ -3611,7 +3629,8 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
     endedRef.current = true;
     saveProgress();
     setEnded(true);
-    if (nextEpisode && settings.autoNextEpisode && !partyRef.current?.blocksNext) setCountdown(nextEpisodeCountdownSeconds);
+    if (sleepAt === "end") setSleepAt(null);
+    if (nextEpisode && goesOn && !partyRef.current?.blocksNext) setCountdown(nextEpisodeCountdownSeconds);
   };
   const endedRef = useRef(false);
   endedRef.current = ended;
@@ -4032,6 +4051,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
       {editorShown && secondary !== null && (
         <SubtitleEditor
           layout={dualLayout}
+          shown={shownLayout}
           look={{ scale: settings.subtitleScale, color: settings.subtitleColor, background: settings.subtitleBackground }}
           colors={subtitleColors}
           styled={mainIsStyled}
@@ -4333,7 +4353,7 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
           <PartyControlButton />
           <CastButton build={castJob} />
           <button className="player__button" aria-label={t("player.speed")} data-menu-toggle onClick={() => setMenu(menu === "speed" ? null : "speed")}>
-            <Gauge size={19} />
+            {sleepAt === null ? <Gauge size={19} /> : <Moon size={19} />}
             {rate !== 1 && <small>{rate}×</small>}
           </button>
           <button className="player__button player__button--quality" aria-label={t("player.quality")} data-menu-toggle onClick={() => setMenu(menu === "quality" ? null : "quality")}>
@@ -4554,12 +4574,35 @@ function PlayerView({ session, placement, onReturn }: { session: PlayerSession; 
         {menu === "speed" && (
           <div className="player__menu">
             <h3>{t("player.speed")}</h3>
-            {playbackRates.map((value) => (
-              <button key={value} className="player__menu-item" onClick={() => selectRate(value)}>
-                {value === rate ? <Check size={15} /> : <i />}
-                <span>{value === 1 ? t("player.speed.normal") : `${value}×`}</span>
+            <div className="player__menu-row player__menu-row--wrap">
+              {playbackRates.map((value) => (
+                <button key={value} className={`chip ${value === rate ? "is-active" : ""}`} aria-pressed={value === rate} onClick={() => selectRate(value)}>
+                  {value === 1 ? t("player.speed.normal") : `${value}×`}
+                </button>
+              ))}
+            </div>
+            <h3>{typeof sleepAt === "number" ? t("player.sleep.left", { minutes: Math.max(1, Math.ceil((sleepAt - Date.now()) / 60_000)) }) : t("player.sleep")}</h3>
+            <div className="player__menu-row player__menu-row--wrap">
+              <button className={`chip ${sleepAt === null ? "is-active" : ""}`} onClick={() => setSleepAt(null)}>
+                {t("player.sleep.off")}
               </button>
-            ))}
+              {sleepMinutes.map((minutes) => (
+                <button
+                  key={minutes}
+                  className="chip"
+                  onClick={() => {
+                    setSleepAt(Date.now() + minutes * 60_000);
+                    showHint(t("player.sleep.set", { minutes }));
+                    setMenu(null);
+                  }}
+                >
+                  {t("player.sleep.minutes", { minutes })}
+                </button>
+              ))}
+              <button className={`chip ${sleepAt === "end" ? "is-active" : ""}`} onClick={() => setSleepAt("end")}>
+                {t(session.episode === undefined ? "player.sleep.film" : "player.sleep.episode")}
+              </button>
+            </div>
           </div>
         )}
         {menu === "subtitles" && (

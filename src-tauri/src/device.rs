@@ -41,6 +41,15 @@ pub async fn device_storages(app: AppHandle) -> Result<Vec<serde_json::Value>, S
     Ok(Vec::new())
 }
 
+/// The sides of the window under Android's bars, in the page's pixels.
+#[tauri::command]
+pub async fn device_insets(app: AppHandle) -> Option<serde_json::Value> {
+    #[cfg(target_os = "android")]
+    return host(&app).insets().await;
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 #[tauri::command]
 pub fn device_wifi_only(on: bool) {
     #[cfg(target_os = "android")]

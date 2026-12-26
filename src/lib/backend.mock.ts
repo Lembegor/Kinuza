@@ -715,6 +715,8 @@ export async function mockInvoke(command: string, args: Record<string, unknown> 
       if (custom) return custom(args.request);
       return { ready: false, titles: 0, clusters: [], candidates: [], seedsFound: 0, missing: [], profile: { movie: 0, tv: 0, anime: 0, languages: [], genres: [] }, people: [] };
     }
+    case "device_insets":
+      return null;
     case "device_storages":
       return [];
     case "take_launch_request":

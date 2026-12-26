@@ -545,6 +545,8 @@ export const backend = {
   downloadOnlineSubtitle: (apiKey: string, fileId: number) =>
     call<ArrayBuffer>("online_subtitles_download", { apiKey, fileId }),
   deviceAdjust: (kind: "brightness" | "volume", change: number) => call<number | null>("device_adjust", { kind, change }),
+  /** The sides of the window that lie under Android's bars, in CSS pixels. */
+  deviceInsets: () => call<{ top: number; right: number; bottom: number; left: number } | null>("device_insets"),
   deviceSystemPicture: (films: "off" | "large" | "all") => call<void>("device_system_picture", { films }),
   deviceWifiOnly: (on: boolean) => call<void>("device_wifi_only", { on }),
   deviceStorages: () => call<{ path: string; removable: boolean }[]>("device_storages"),

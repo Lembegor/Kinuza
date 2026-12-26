@@ -18,6 +18,8 @@ import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -417,6 +419,22 @@ class HostPlugin(private val activity: Activity) : Plugin(activity) {
             bars.show(WindowInsetsCompat.Type.systemBars())
         }
         invoke.resolve()
+    }
+
+    /** The sides of the page under the system's bars and the camera, in the page's pixels. */
+    @Command
+    fun insets(invoke: Invoke) {
+        val answer = JSObject()
+        val all = ViewCompat.getRootWindowInsets(webView)
+        val bars = all?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()) ?: Insets.NONE
+        // The page ends above an open keyboard (MainActivity), so nothing lies under its lower edge then.
+        val typing = all?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        val density = activity.resources.displayMetrics.density
+        answer.put("top", (bars.top / density).toDouble())
+        answer.put("right", (bars.right / density).toDouble())
+        answer.put("bottom", if (typing) 0.0 else (bars.bottom / density).toDouble())
+        answer.put("left", (bars.left / density).toDouble())
+        invoke.resolve(answer)
     }
 
     /** Moves the tablet's own volume or this window's brightness and answers with the new level, 0 to 1. */

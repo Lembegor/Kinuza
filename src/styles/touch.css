@@ -1,10 +1,11 @@
 /* Loaded last: what changes for fingers and for Android's system bars. The insets are zero in a desktop window. */
 
 :root {
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
+  /* The second value comes from lib/safeArea.ts, for web views that leave the first at zero. */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--inset-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--inset-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--inset-left, 0px));
 }
 
 html.is-android {
@@ -204,6 +205,46 @@ html.is-android *:not(.trailer) {
   .player.is-full:not(.is-idle) .player__top > :not(.player__title),
   .player.is-full:not(.is-idle) .player__bottom > * {
     pointer-events: auto;
+  }
+
+  /* As small to the eye as before, but a finger finds them. */
+  .row__more,
+  .tag--link,
+  .text-button,
+  .dl-title,
+  .torrent__upload,
+  .segmented button,
+  .profile-time__kind {
+    position: relative;
+  }
+
+  .row__more::after,
+  .tag--link::after,
+  .text-button::after,
+  .torrent__upload::after,
+  .segmented button::after,
+  .profile-time__kind::after {
+    content: "";
+    position: absolute;
+    inset: -8px -3px;
+  }
+
+  .row-menu__button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dl-tiles.is-numbered .dl-tile {
+    width: 44px;
+    height: 40px;
+  }
+
+  .select {
+    min-height: 44px;
+  }
+
+  .search-box input {
+    align-self: stretch;
   }
 
   /* The line stays thin, the place to grab it does not. */

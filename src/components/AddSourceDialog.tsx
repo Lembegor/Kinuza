@@ -121,7 +121,7 @@ function InputStep({
           {t("addSource.continue")}
         </button>
       </div>
-      <p className="add-input__hint">{t("addSource.file.dropHint")}</p>
+      {!isAndroid && <p className="add-input__hint">{t("addSource.file.dropHint")}</p>}
           </div>
         )}
       </div>

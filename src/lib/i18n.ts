@@ -17,6 +17,11 @@ const tabletWords: [RegExp, string][] = [
   [/Комп'ютер/g, "Планшет"],
   [/\bcomputer/g, "tablet"],
   [/\bComputer/g, "Tablet"],
+  // Fingers tap.
+  [/\bclick\b/g, "tap"],
+  [/\bClick\b/g, "Tap"],
+  [/по клику/g, "по касанию"],
+  [/один клик/g, "одно касание"],
 ];
 // These speak of the person's other machines.
 const otherMachines = /^(account\.(pitch\.(text|backup)|signOutAll|delete)|party)\./;
